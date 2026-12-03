@@ -2579,10 +2579,22 @@ function ikTelAantalBewaar(v) {
   return true;
 }
 
+function ikScanPauze(veld) {
+  if (!document.body.contains(veld)) return;
+  const v = veld.value.trim();
+  if (!/^\d{8,14}$/.test(v)) return;
+  veld.value = "";
+  if (veld.id === "ikTelScan") ikTellenScan(v);
+  else ikLeveringScan(v);
+}
+
 function ikTelAantalInvoer(veld) {
   clearTimeout(ikTelAantalInvoer.t);
   ikTelAantalInvoer.t = setTimeout(() => {
     const v = veld.value.trim();
+    const getypt = ik.telGetypt || "";
+    const rest = getypt && v.startsWith(getypt) ? v.slice(getypt.length) : v;
+    if (/^\d{8,}$/.test(rest)) { ikTelAantalKlaar(veld); return; }
     if (/^\d{0,5}([.,]\d+)?$/.test(v) && v !== "" && ikTelAantalBewaar(v)) {
       ik.telGetypt = v;
       const i = ik.telling.findIndex((x) => x.artikel_id === ik.telLaatste);
@@ -2794,6 +2806,13 @@ $("inkoop").addEventListener("input", (e) => {
     ikBewaar();
   }
   if (t.id === "ikTelAantal") { ikTelAantalInvoer(t); return; }
+  // Scanners die geen Enter sturen: na een korte pauze een volledige barcode
+  // vanzelf verwerken.
+  if (t.id === "ikTelScan" || t.id === "ikScan") {
+    clearTimeout(ikScanPauze.t);
+    ikScanPauze.t = setTimeout(() => ikScanPauze(t), 250);
+    return;
+  }
   if (t.dataset.ikTteld != null) {
     const x = ik.telling[Number(t.dataset.ikTteld)];
     x.geteld = Math.max(0, Number(t.value.replace(",", ".")) || 0);

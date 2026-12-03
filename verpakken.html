@@ -571,7 +571,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-03 15:45";
+const VERSIE = "2026-12-03 16:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -2762,7 +2762,18 @@ function ikArtikelenTekenen() {
       <nav class="tabs sm-tabs" style="flex-wrap:wrap">
         ${filters.map(([k, t, bron, fn]) => `<button type="button" data-ik="artfilter" data-f="${k}" aria-pressed="${f[0] === k}">${t} <span class="n">${bron.filter(fn).length}</span></button>`).join("")}
       </nav>
-      ${bulk ? `<button type="button" class="btn" data-ik="bulkuit" style="margin-top:8px">Deze ${lijst.length} deactiveren</button>` : ""}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <button type="button" class="btn ok" data-ik="artnieuw">+ Nieuw Odin-artikel</button>
+        ${bulk ? `<button type="button" class="btn" data-ik="bulkuit">Deze ${lijst.length} deactiveren</button>` : ""}
+      </div>
+      ${ik.artNieuw ? `<div id="ikArtNieuw" style="margin-top:10px;padding:10px;border:1px solid var(--graan,#c9a24a);border-radius:8px;display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));align-items:end">
+        <label class="veld" style="grid-column:1/-1">Naam<input id="ikNNaam" autocomplete="off" placeholder="bijv. Risotto rijst 500 g (merk)"></label>
+        <label class="veld">Barcode<input id="ikNEan" inputmode="numeric" autocomplete="off" placeholder="scan…"></label>
+        <label class="veld">Verkoopprijs<input id="ikNPrijs" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>
+        <label class="veld">Odin-nr (optioneel)<input id="ikNNr" inputmode="numeric" autocomplete="off"></label>
+        <label class="veld">Voorraad nu (optioneel)<input id="ikNVr" inputmode="decimal" autocomplete="off"></label>
+        <div style="display:flex;gap:8px"><button type="button" class="btn ok" data-ik="artnieuw-ok">Opslaan</button><button type="button" class="btn stil" data-ik="artnieuw-weg">Annuleren</button></div>
+      </div>` : ""}
     </div>
     <p class="ik-uitleg" style="margin-bottom:10px">Voorraad aanpassen (breuk, over de datum, recount): typ de nieuwe stand in de kolom Voorraad en druk op Enter. Klik in een naam of barcode om die te wijzigen; scannen in het barcodeveld kan ook. Barcodes worden ook gekoppeld als je ze bij een levering of telling scant.</p>
     <div class="ik-tabelwrap"><table class="ik-tabel">
@@ -2930,6 +2941,42 @@ async function ikKoppelen(a, b) {
   ikArtikelenTekenen();
 }
 
+// Nieuw Odin-artikel met de hand (geen afleverbon, bijv. oud product zonder Odin-nr).
+async function ikNieuwOdinArtikel() {
+  const naam = $("ikNNaam").value.trim();
+  const ean = $("ikNEan").value.replace(/\D/g, "") || null;
+  const prijsTxt = $("ikNPrijs").value.replace(/€|\s/g, "").replace(",", ".");
+  const prijs = Math.round(Number(prijsTxt) * 100) / 100;
+  const nr = $("ikNNr").value.trim() || null;
+  const vrTxt = $("ikNVr").value.trim().replace(",", ".");
+  const vr = vrTxt === "" ? null : Number(vrTxt);
+  if (!naam) { melding("Vul een naam in", true); return; }
+  if (!prijsTxt || !Number.isFinite(prijs) || prijs <= 0 || prijs >= 10000) { melding("Vul een geldige verkoopprijs in, bijv. 3,49", true); return; }
+  if (ean && !/^\d{8,14}$/.test(ean)) { melding("Een barcode heeft 8 tot 14 cijfers", true); return; }
+  if (vr != null && (!Number.isFinite(vr) || vr < 0 || vr > 9999)) { melding("Voorraad moet tussen 0 en 9999 liggen", true); return; }
+  const bestaand = ean ? ikOpEan(ean) : null;
+  if (bestaand) { melding(`Deze barcode hoort al bij “${bestaand.naam}” (PLU ${bestaand.plu ?? "-"}). Zoek dat artikel op in plaats van een nieuw te maken.`, true); return; }
+  if (nr && ik.artikelen.some((a) => a.leverancier_id === ik.odinId && a.leverancier_artnr === nr)) { melding("Dit Odin-nummer hoort al bij een ander artikel", true); return; }
+  const { data: max } = await sb.from("artikelen").select("plu").gte("plu", 90000).order("plu", { ascending: false }).limit(1).maybeSingle();
+  const plu = Math.max(89999, max && max.plu ? max.plu : 0) + 1;
+  const { data, error } = await sb.from("artikelen").insert({
+    soort: "handelsartikel", naam, ean, prijs, plu, btw: 9, eigen_voorraad: true,
+    leverancier_id: ik.odinId, leverancier_artnr: nr, notitie: "Met de hand toegevoegd bij Odin-artikelen",
+  }).select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad").single();
+  if (error) { melding(/ean_uniek|duplicate/.test(error.message) ? "Deze barcode of dit Odin-nummer bestaat al" : "Opslaan lukte niet: " + error.message, true); return; }
+  ik.artikelen.push(data);
+  ik.artikelen.sort((x, y) => x.naam.localeCompare(y.naam));
+  if (vr != null && vr > 0) {
+    const r = await sb.rpc("voorraad_telling_boeken", { p: { regels: [{ artikel_id: data.id, geteld: vr }], notitie: "Nieuw artikel bij Odin-artikelen" } });
+    if (!r.error) ik.voorraad.set(data.id, vr);
+  }
+  ik.artNieuw = false;
+  ik.zoek = naam;
+  ik.artFilter = "alle";
+  melding(`${naam} toegevoegd: PLU ${plu}, € ${String(prijs).replace(".", ",")} — binnen 2 minuten in de kassa`);
+  ikArtikelenTekenen();
+}
+
 // Actief aan/uit. Gedeactiveerd = niet meer in de kassa en niet bij Tellen; terugzetten kan via filter Gedeactiveerd.
 async function ikActiefZetten(ids, actief) {
   for (let i = 0; i < ids.length; i += 200) {
@@ -3046,6 +3093,9 @@ $("inkoop").addEventListener("click", async (e) => {
   if (actie === "tel-opslaan") await ikTellingOpslaan();
   if (actie === "artfilter") { ik.artFilter = b.dataset.f; ikArtikelenTekenen(); }
   if (actie === "bulkuit") { await ikBulkDeactiveren(); }
+  if (actie === "artnieuw") { ik.artNieuw = true; ikArtikelenTekenen(); $("ikNNaam").focus(); }
+  if (actie === "artnieuw-weg") { ik.artNieuw = false; ikArtikelenTekenen(); }
+  if (actie === "artnieuw-ok") { b.disabled = true; await ikNieuwOdinArtikel(); b.disabled = false; }
   if (actie === "artkoppel") { ik.koppelId = b.closest("tr").dataset.id; ik.koppelZoek = ""; ikArtikelenTekenen(); }
   if (actie === "artkoppel-weg") { ik.koppelId = null; ikArtikelenTekenen(); }
   if (actie === "artkoppel-kies") {

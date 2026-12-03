@@ -355,6 +355,9 @@ ul.regels.ob-regels li { grid-template-columns: 24px 3.4ch 1fr; padding: 5px 16p
 .ik-telkaart label { display: flex; flex-direction: column; gap: 4px; font-size: .95rem; font-weight: 600; }
 .ik-telkaart input { width: 130px; font-size: 2rem; text-align: center; font-family: var(--font-mono); padding: 8px; border: 2px solid var(--ink); border-radius: 10px; background: var(--bg); color: var(--ink); }
 .ik-telkaart input:focus { border-color: var(--graan); outline: none; }
+.ik-telkaart .tk-pad { display: grid; grid-template-columns: repeat(3, 64px); gap: 6px; }
+.ik-telkaart .tk-pad button { height: 56px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--bg); color: var(--ink); font-size: 1.6rem; font-weight: 700; font-family: var(--font-mono); touch-action: manipulation; }
+.ik-telkaart .tk-pad button:active { background: var(--graan); color: #fff; }
 .ik-wacht { padding: 12px 14px; border-radius: 10px; background: var(--busy-soft); color: var(--ink); border-left: 5px solid var(--busy); display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 .ik-wacht b { font-family: var(--font-mono); }
 .ik-samen { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -2532,6 +2535,7 @@ function ikTellenTekenen() {
   if (ik.telFocusAantal && $("ikTelAantal")) {
     ik.telFocusAantal = false;
     ik.telGetypt = "";
+    ik.telPadNieuw = true;
     const f = $("ikTelAantal");
     f.focus({ preventScroll: true });
     f.select();
@@ -2552,8 +2556,11 @@ function ikTelKaart() {
         <div class="tk-sub">${a.plu != null ? "PLU " + a.plu + " · " : ""}${a.ean ? esc(a.ean) : "geen barcode"}</div>
       </div>
       <label>Aantal geteld
-        <input id="ikTelAantal" type="text" inputmode="decimal" autocomplete="off" value="${ikGetal(t.geteld)}" aria-label="Aantal geteld">
+        <input id="ikTelAantal" type="text" inputmode="none" autocomplete="off" value="${ikGetal(t.geteld)}" aria-label="Aantal geteld">
       </label>
+      <div class="tk-pad">
+        ${["7","8","9","4","5","6","1","2","3","⌫","0",","].map((k) => `<button type="button" data-ik="tkey" data-k="${k}"${k === "⌫" ? ' aria-label="Wissen"' : ""}>${k}</button>`).join("")}
+      </div>
       <div class="tk-sub" style="flex-basis:100%">Typ het aantal en scan meteen het volgende product; Enter is niet nodig. Zonder typen telt elke scan er één bij.</div>
     </div>`;
 }
@@ -2699,6 +2706,27 @@ $("inkoop").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-ik]");
   if (!b) return;
   const actie = b.dataset.ik;
+  if (actie === "tkey") {
+    // Cijfertoetsen: de eerste toets na een scan vervangt het aantal.
+    const f = $("ikTelAantal");
+    if (!f) return;
+    const k = b.dataset.k;
+    let v = ik.telPadNieuw ? "" : f.value;
+    ik.telPadNieuw = false;
+    if (k === "⌫") v = v.slice(0, -1);
+    else if (k === ",") { if (!v.includes(",")) v = (v || "0") + ","; }
+    else v = v === "0" ? k : v + k;
+    f.value = v;
+    if (v !== "" && !v.endsWith(",") && ikTelAantalBewaar(v)) {
+      const i = ik.telling.findIndex((x) => x.artikel_id === ik.telLaatste);
+      const rij = document.querySelector(`input[data-ik-tteld="${i}"]`);
+      if (rij) rij.value = ik.telling[i].geteld;
+    }
+    ik.telGetypt = v;
+    f.focus({ preventScroll: true });
+    f.setSelectionRange(v.length, v.length);
+    return;
+  }
   const li = b.closest("[data-ikregel]");
   const i = li ? Number(li.dataset.ikregel) : -1;
   const r = i >= 0 && ik.levering ? ik.levering.regels[i] : null;

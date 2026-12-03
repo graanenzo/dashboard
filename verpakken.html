@@ -347,6 +347,14 @@ ul.regels.ob-regels li { grid-template-columns: 24px 3.4ch 1fr; padding: 5px 16p
 .ik-scan { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 10px 0; }
 .ik-scan input { flex: 1 1 220px; min-width: 0; font: inherit; font-size: 1.1rem; padding: 12px 14px; border: 2px solid var(--ink); border-radius: 10px; background: var(--paper); color: var(--ink); }
 .ik-scan input:focus { border-color: var(--graan); }
+.ik-telkaart { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 16px 18px; margin: 4px 0 10px; border: 2px solid var(--graan); border-radius: 12px; background: var(--paper); }
+.ik-telkaart .tk-info { flex: 1 1 260px; min-width: 0; }
+.ik-telkaart .tk-naam { font-size: 1.5rem; font-weight: 700; line-height: 1.2; }
+.ik-telkaart .tk-prijs { font-size: 1.9rem; font-weight: 700; margin-top: 4px; font-family: var(--font-mono); }
+.ik-telkaart .tk-sub { color: var(--muted, #666); font-size: .95rem; margin-top: 2px; }
+.ik-telkaart label { display: flex; flex-direction: column; gap: 4px; font-size: .95rem; font-weight: 600; }
+.ik-telkaart input { width: 130px; font-size: 2rem; text-align: center; font-family: var(--font-mono); padding: 8px; border: 2px solid var(--ink); border-radius: 10px; background: var(--bg); color: var(--ink); }
+.ik-telkaart input:focus { border-color: var(--graan); outline: none; }
 .ik-wacht { padding: 12px 14px; border-radius: 10px; background: var(--busy-soft); color: var(--ink); border-left: 5px solid var(--busy); display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 .ik-wacht b { font-family: var(--font-mono); }
 .ik-samen { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1949,6 +1957,7 @@ const ik = {
   wachtEan: null,      // gescande barcode die nog aan een regel gekoppeld moet worden
   telling: [],         // [{ artikel_id, geteld }]
   tellingWachtEan: null,
+  telLaatste: null,    // artikel dat het laatst gescand is (kaart met naam, prijs en aantal)
   zoek: "",
   telZoek: "",
   artFilter: "alle",
@@ -1983,7 +1992,7 @@ async function ikLaden() {
   const lev = await sb.from("leveranciers").select("id").eq("naam", "Odin").maybeSingle();
   try {
     [art, vr] = await Promise.all([
-      sbAlles(() => sb.from("artikelen").select("id, soort, naam, ean, plu, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad").eq("actief", true).order("naam").order("id")),
+      sbAlles(() => sb.from("artikelen").select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad").eq("actief", true).order("naam").order("id")),
       sbAlles(() => sb.from("v_voorraad").select("artikel_id, voorraad").order("artikel_id")),
     ]);
   } catch (e) { melding("Artikelen laden lukte niet: " + (e.message || e), true); return; }
@@ -2498,6 +2507,7 @@ function ikTellenTekenen() {
     <div class="ik-scan">
       <input id="ikTelScan" inputmode="numeric" autocomplete="off" placeholder="Scan een product" aria-label="Barcode scannen">
     </div>
+    ${ikTelKaart()}
     ${ik.tellingWachtEan ? `<div class="ik-wacht">Barcode <b>${esc(ik.tellingWachtEan)}</b> is onbekend. Zoek het product en tik erop om de barcode te koppelen. <button type="button" class="btn stil" data-ik="telwacht-weg">Annuleren</button></div>` : ""}
     <div class="ik-zoek"><input id="ikTelZoek" placeholder="Of zoek op naam (zonder barcode)" value="${esc(ik.telZoek)}" autocomplete="off"></div>
     ${zoekRes.length ? `<div class="ik-resultaten">${zoekRes.map((a) => `<button type="button" data-ik="tel-kies" data-id="${a.id}">${esc(a.naam)} <span class="ik-sub" style="display:inline">${a.ean ? esc(a.ean) : "geen barcode"}</span></button>`).join("")}</div>` : ""}
@@ -2519,7 +2529,47 @@ function ikTellenTekenen() {
       <span class="ruimte"></span>
       <button type="button" class="btn ok" data-ik="tel-opslaan" ${regels.length ? "" : "disabled"}>Telling opslaan (${regels.length})</button>
     </div>`;
-  if (document.activeElement !== $("ikTelZoek")) $("ikTelScan").focus({ preventScroll: true });
+  if (ik.telFocusAantal && $("ikTelAantal")) {
+    ik.telFocusAantal = false;
+    const f = $("ikTelAantal");
+    f.focus({ preventScroll: true });
+    f.select();
+  } else if (document.activeElement !== $("ikTelZoek")) $("ikTelScan").focus({ preventScroll: true });
+}
+
+// Kaart van het laatst gescande product: naam, prijs en het aantal (typen of scannen).
+function ikTelKaart() {
+  const a = ik.telLaatste ? ikArtikel(ik.telLaatste) : null;
+  const t = a ? ik.telling.find((x) => x.artikel_id === a.id) : null;
+  if (!a || !t) return "";
+  const kg = a.soort === "grondstof" || a.soort === "mengsel";
+  return `
+    <div class="ik-telkaart">
+      <div class="tk-info">
+        <div class="tk-naam">${esc(a.naam)}</div>
+        <div class="tk-prijs">${ikEuro(a.prijs)}${kg ? " /kg" : ""}</div>
+        <div class="tk-sub">${a.plu != null ? "PLU " + a.plu + " · " : ""}${a.ean ? esc(a.ean) : "geen barcode"}</div>
+      </div>
+      <label>Aantal geteld
+        <input id="ikTelAantal" type="text" inputmode="decimal" autocomplete="off" value="${ikGetal(t.geteld)}" aria-label="Aantal geteld">
+      </label>
+      <div class="tk-sub" style="flex-basis:100%">Typ het aantal en druk op Enter, of scan meteen het volgende product (elke scan telt er één bij).</div>
+    </div>`;
+}
+
+// Aantal uit de kaart overnemen. Een lange reeks cijfers is een scan die in het
+// aantalveld terechtkwam: die wordt als barcode verwerkt.
+function ikTelAantalKlaar(veld) {
+  const v = veld.value.trim();
+  if (/^\d{6,}$/.test(v)) { ikTellenScan(v); return; }
+  const t = ik.telling.find((x) => x.artikel_id === ik.telLaatste);
+  if (t && v !== "") {
+    const n = Number(v.replace(/\./g, "").replace(",", "."));
+    if (Number.isFinite(n) && n >= 0) { t.geteld = Math.round(n * 1000) / 1000; ikBewaar(); }
+    else melding("Typ een getal", true);
+  }
+  ikTellenTekenen();
+  $("ikTelScan").focus({ preventScroll: true });
 }
 
 function ikZoekArtikelen(q) {
@@ -2539,8 +2589,9 @@ async function ikTellenScan(code) {
   if (!a) { ik.tellingWachtEan = code.replace(/\D/g, ""); melding("Onbekende barcode: zoek het product om te koppelen"); ikTellenTekenen(); $("ikTelZoek").focus(); return; }
   if (!a.eigen_voorraad) { melding(`${a.naam}: hiervan wordt geen voorraad bijgehouden (alleen Odin)`, true); return; }
   ikTelOp(a.id, 1);
+  ik.telLaatste = a.id;
+  ik.telFocusAantal = true;
   ikTellenTekenen();
-  melding(`${a.naam}: ${ikGetal(ik.telling.find((x) => x.artikel_id === a.id).geteld)}`);
 }
 
 async function ikTellingOpslaan() {
@@ -2551,6 +2602,7 @@ async function ikTellingOpslaan() {
   if (error) { melding("Opslaan lukte niet: " + error.message, true); return; }
   melding(`Telling opgeslagen (${data} correctie${data === 1 ? "" : "s"})`);
   ik.telling = [];
+  ik.telLaatste = null;
   ikBewaar();
   await ikLaden();
   ikTellenTekenen();
@@ -2655,7 +2707,7 @@ $("inkoop").addEventListener("click", async (e) => {
       ik.tellingWachtEan = null;
       melding("Barcode gekoppeld");
     }
-    ikTelOp(id, 1); ik.telZoek = ""; ikTellenTekenen(); return;
+    ikTelOp(id, 1); ik.telZoek = ""; ik.telLaatste = id; ik.telFocusAantal = true; ikTellenTekenen(); return;
   }
   if (actie === "telwacht-weg") { ik.tellingWachtEan = null; ikTellenTekenen(); }
   if (actie === "tel-leeg" && confirm("Alle getelde aantallen wissen?")) { ik.telling = []; ikBewaar(); ikTellenTekenen(); }
@@ -2667,6 +2719,7 @@ $("inkoop").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.dataset.ik === "koppel") { e.preventDefault(); ikKoppel(Number(e.target.dataset.ikregel)); return; }
   if (e.key !== "Enter") return;
   if (e.target.id === "ikScan") { e.preventDefault(); const v = e.target.value.trim(); e.target.value = ""; if (v) ikLeveringScan(v); }
+  if (e.target.id === "ikTelAantal") { e.preventDefault(); ikTelAantalKlaar(e.target); return; }
   if (e.target.id === "ikTelScan") { e.preventDefault(); const v = e.target.value.trim(); e.target.value = ""; if (v) ikTellenScan(v); }
   if (e.target.dataset.ikVeld) { e.preventDefault(); e.target.blur(); }
 });

@@ -570,7 +570,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-03 13:45";
+const VERSIE = "2026-12-03 14:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -2807,14 +2807,27 @@ async function ikArtikelVeld(input) {
     if (waarde && !/^\d{8,14}$/.test(waarde)) { melding("Een barcode heeft 8 tot 14 cijfers", true); input.value = a.ean || ""; return; }
   } else if (!waarde) { input.value = a.naam; return; }
   if ((a[veld] || null) === waarde) return;
-  const { error } = await sb.from("artikelen").update({ [veld]: waarde }).eq("id", id);
+  const wijzig = { [veld]: waarde };
+  // Barcode erbij → zorg dat het artikel ook in de kassa komt: PLU en verkoopprijs (= adviesprijs) als die nog ontbreken.
+  if (veld === "ean" && waarde) {
+    if (a.prijs == null && a.adviesprijs != null) wijzig.prijs = Number(a.adviesprijs);
+    if (a.plu == null) {
+      const { data: max } = await sb.from("artikelen").select("plu").gte("plu", 90000).order("plu", { ascending: false }).limit(1).maybeSingle();
+      wijzig.plu = Math.max(89999, max && max.plu ? max.plu : 0) + 1;
+    }
+  }
+  const { error } = await sb.from("artikelen").update(wijzig).eq("id", id);
   if (error) {
     melding(/ean_uniek|duplicate/.test(error.message) ? "Deze barcode hoort al bij een ander artikel" : "Opslaan lukte niet: " + error.message, true);
     input.value = a[veld] || "";
     return;
   }
-  a[veld] = waarde;
-  melding("Opgeslagen");
+  Object.assign(a, wijzig);
+  if (veld === "ean" && waarde) {
+    if (a.plu != null && a.prijs != null) melding(`${a.naam}: barcode opgeslagen, PLU ${a.plu}, € ${String(a.prijs).replace(".", ",")} — binnen 10 minuten scanbaar in de kassa`);
+    else melding("Barcode opgeslagen, maar er is nog geen verkoopprijs: vul die in, anders komt het niet in de kassa", true);
+    if (wijzig.prijs != null || wijzig.plu != null) ikTekenen();
+  } else melding("Opgeslagen");
 }
 
 // ------------------------------------------------------------ gebeurtenissen

@@ -568,6 +568,25 @@ if (typeof supabase === "undefined") {
 }
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
+// Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
+// kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
+const VERSIE = "2026-12-03 13:45";
+async function versieControle() {
+  try {
+    const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
+    const m = (await r.text()).match(/const VERSIE = "([^"]+)"/);
+    if (!m || m[1] === VERSIE || document.getElementById("nieuweVersie")) return;
+    const balk = document.createElement("div");
+    balk.id = "nieuweVersie";
+    balk.style.cssText = "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999;background:#2e7d32;color:#fff;padding:12px 16px;border-radius:12px;box-shadow:0 4px 16px rgba(0,0,0,.25);display:flex;gap:12px;align-items:center;font-weight:600";
+    balk.innerHTML = 'Er is een nieuwe versie van het dashboard. <button type="button" style="background:#fff;color:#2e7d32;border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer">Bijwerken</button>';
+    balk.querySelector("button").onclick = () => location.replace(location.pathname + "?v=" + encodeURIComponent(m[1]) + location.hash);
+    document.body.appendChild(balk);
+  } catch (e) {}
+}
+setTimeout(versieControle, 5000);
+setInterval(versieControle, 120000);
+
 const KLAAR_ZICHTBAAR_UREN = 24;
 const TABS = [
   { id: "open", label: "Te doen" },
@@ -2524,7 +2543,7 @@ function ikTellenTekenen() {
     ${ikTelKaart()}
     ${ik.tellingWachtEan ? `<div class="ik-wacht">Barcode <b>${esc(ik.tellingWachtEan)}</b> is onbekend. Zoek het product en tik erop om de barcode te koppelen. <button type="button" class="btn stil" data-ik="telwacht-weg">Annuleren</button></div>` : ""}
     <div class="ik-zoek" style="display:flex;gap:8px"><input id="ikTelZoek" style="flex:1" placeholder="Of zoek op naam (zonder barcode)" value="${esc(ik.telZoek)}" autocomplete="off"><button type="button" class="btn" data-ik="tel-zoekknop2">Zoeken</button></div>
-    <p class="ik-uitleg" style="font-size:.8rem;opacity:.6">Versie tellen: 3-12 13:35</p>
+    <p class="ik-uitleg" style="font-size:.8rem;opacity:.6">Versie: ${VERSIE}</p>
     ${zoekRes.length ? `<div class="ik-resultaten">${zoekRes.map((a) => `<button type="button" data-ik="tel-kies" data-id="${a.id}">${esc(a.naam)} <span class="ik-sub" style="display:inline">${a.ean ? esc(a.ean) : "geen barcode"}</span></button>`).join("")}</div>` : ""}
     <ul class="ik-regels" style="margin-top:12px">
       ${regels.length ? regels.map(({ t, i, a }) => `

@@ -571,7 +571,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-03 14:50";
+const VERSIE = "2026-12-03 15:05";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -2005,7 +2005,7 @@ function ikBewaar() {
 const ikNorm = (c) => String(c || "").replace(/\D/g, "").replace(/^0+/, "");
 const ikEuro = (n) => n == null ? "–" : Number(n).toLocaleString("nl-NL", { style: "currency", currency: "EUR" });
 const ikGetal = (n) => n == null ? "–" : Number(n).toLocaleString("nl-NL", { maximumFractionDigits: 2 });
-const ikArtikel = (id) => ik.artikelen.find((a) => a.id === id);
+const ikArtikel = (id) => ik.artikelen.find((a) => a.id === id) || (ik.inactief || []).find((a) => a.id === id);
 const ikOpEan = (code) => { const n = ikNorm(code); return n ? ik.artikelen.find((a) => a.ean && ikNorm(a.ean) === n) : null; };
 
 async function ikOpenen() {
@@ -2026,6 +2026,13 @@ async function ikLaden() {
   ik.artikelen = art;
   ik.voorraad = new Map(vr.map((v) => [v.artikel_id, Number(v.voorraad)]));
   ik.odinId = lev.data ? lev.data.id : null;
+  ik.inactief = [];
+  if (ik.odinId) {
+    try {
+      ik.inactief = (await sbAlles(() => sb.from("artikelen").select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad").eq("actief", false).eq("leverancier_id", ik.odinId).order("naam").order("id")))
+        .map((a) => ({ ...a, actief: false }));
+    } catch (e) { /* alleen nodig voor het filter Gedeactiveerd */ }
+  }
   ik.geladen = true;
 }
 
@@ -2653,9 +2660,9 @@ function ikTelAantalKlaar(veld) {
   $("ikTelScan").focus({ preventScroll: true });
 }
 
-function ikZoekArtikelen(q) {
+function ikZoekArtikelen(q, bron) {
   const woorden = q.toLowerCase().split(/\s+/).filter(Boolean);
-  return ik.artikelen.filter((a) => a.eigen_voorraad && a.leverancier_id === ik.odinId && woorden.every((w) => (a.naam + " " + (a.leverancier_artnr || "") + " " + (a.ean || "")).toLowerCase().includes(w)));
+  return (bron || ik.artikelen).filter((a) => (bron || a.eigen_voorraad) && a.leverancier_id === ik.odinId && woorden.every((w) => (a.naam + " " + (a.leverancier_artnr || "") + " " + (a.ean || "")).toLowerCase().includes(w)));
 }
 
 function ikTelOp(artikelId, n = 1) {
@@ -2719,24 +2726,36 @@ async function ikTellingOpslaan() {
 function ikArtikelenTekenen() {
   const el = $("ikArtikelen");
   const odin = ik.artikelen.filter((a) => ik.odinId && a.leverancier_id === ik.odinId && a.actief !== false);
-  const zonder = odin.filter((a) => !a.ean).length;
-  let lijst = ik.zoek.trim() ? odin.filter((a) => ikZoekArtikelen(ik.zoek).includes(a)) : odin;
-  if (ik.artFilter === "zonder") lijst = lijst.filter((a) => !a.ean);
-  if (ik.artFilter === "afwijkt") lijst = lijst.filter(ikPrijsAfwijkend);
+  const uit = ik.inactief || [];
+  const vr = (a) => ik.voorraad.get(a.id) ?? 0;
+  const filters = [
+    ["alle", "Actief", odin, () => true],
+    ["zonder", "Zonder barcode", odin, (a) => !a.ean],
+    ["afwijkt", "Prijs ≠ advies", odin, ikPrijsAfwijkend],
+    ["geennr", "Zonder Odin-nr", odin, (a) => !a.leverancier_artnr],
+    ["geenvr", "Zonder voorraad", odin, (a) => vr(a) <= 0],
+    ["geennrvr", "Zonder Odin-nr én voorraad", odin, (a) => !a.leverancier_artnr && vr(a) <= 0],
+    ["uit", "Gedeactiveerd", uit, () => true],
+  ];
+  const f = filters.find((x) => x[0] === ik.artFilter) || filters[0];
+  const basis = f[2].filter(f[3]);
+  let lijst = ik.zoek.trim() ? basis.filter((a) => ikZoekArtikelen(ik.zoek, f[2]).includes(a)) : basis;
+  ik.artLijst = lijst;
+  const bulk = f[0] !== "uit" && f[0] !== "alle" && lijst.length;
   el.innerHTML = `
     <div class="ik-zoek">
       <input id="ikArtZoek" placeholder="Zoek op naam, artikelnummer of barcode" value="${esc(ik.zoek)}" autocomplete="off">
-      <nav class="tabs sm-tabs">
-        <button type="button" data-ik="artfilter" data-f="alle" aria-pressed="${ik.artFilter === "alle"}">Alle <span class="n">${odin.length}</span></button>
-        <button type="button" data-ik="artfilter" data-f="zonder" aria-pressed="${ik.artFilter === "zonder"}">Zonder barcode <span class="n">${zonder}</span></button>
-        <button type="button" data-ik="artfilter" data-f="afwijkt" aria-pressed="${ik.artFilter === "afwijkt"}">Prijs ≠ advies <span class="n">${odin.filter(ikPrijsAfwijkend).length}</span></button>
+      <nav class="tabs sm-tabs" style="flex-wrap:wrap">
+        ${filters.map(([k, t, bron, fn]) => `<button type="button" data-ik="artfilter" data-f="${k}" aria-pressed="${f[0] === k}">${t} <span class="n">${bron.filter(fn).length}</span></button>`).join("")}
       </nav>
+      ${bulk ? `<button type="button" class="knop" data-ik="bulkuit" style="margin-top:8px">Deze ${lijst.length} deactiveren</button>` : ""}
     </div>
     <p class="ik-uitleg" style="margin-bottom:10px">Voorraad aanpassen (breuk, over de datum, recount): typ de nieuwe stand in de kolom Voorraad en druk op Enter. Klik in een naam of barcode om die te wijzigen; scannen in het barcodeveld kan ook. Barcodes worden ook gekoppeld als je ze bij een levering of telling scant.</p>
     <div class="ik-tabelwrap"><table class="ik-tabel">
-      <thead><tr><th>Naam</th><th>Odin-nr</th><th>Barcode</th><th class="n">Per doos</th><th class="n">Inkoop</th><th class="n">Prijs</th><th class="n">Voorraad</th></tr></thead>
+      <thead><tr><th title="Actief: staat in de kassa en bij Tellen">Actief</th><th>Naam</th><th>Odin-nr</th><th>Barcode</th><th class="n">Per doos</th><th class="n">Inkoop</th><th class="n">Prijs</th><th class="n">Voorraad</th></tr></thead>
       <tbody>${lijst.slice(0, 1000).map((a) => `
-        <tr data-id="${a.id}">
+        <tr data-id="${a.id}"${a.actief === false ? ' style="opacity:.6"' : ""}>
+          <td class="n"><input type="checkbox" data-ik-actief="1" ${a.actief === false ? "" : "checked"} aria-label="Actief"></td>
           <td><input value="${esc(a.naam)}" data-ik-veld="naam" aria-label="Naam"></td>
           <td class="n">${esc(a.leverancier_artnr || "")}</td>
           <td><input class="ean" value="${esc(a.ean || "")}" data-ik-veld="ean" inputmode="numeric" placeholder="scan…" aria-label="Barcode"></td>
@@ -2831,6 +2850,32 @@ async function ikArtikelVeld(input) {
   } else melding("Opgeslagen");
 }
 
+// Actief aan/uit. Gedeactiveerd = niet meer in de kassa en niet bij Tellen; terugzetten kan via filter Gedeactiveerd.
+async function ikActiefZetten(ids, actief) {
+  for (let i = 0; i < ids.length; i += 200) {
+    const { error } = await sb.from("artikelen").update({ actief }).in("id", ids.slice(i, i + 200));
+    if (error) { melding("Opslaan lukte niet: " + error.message, true); return false; }
+  }
+  const set = new Set(ids);
+  if (actief) {
+    const terug = ik.inactief.filter((a) => set.has(a.id)).map((a) => ({ ...a, actief: true }));
+    ik.inactief = ik.inactief.filter((a) => !set.has(a.id));
+    ik.artikelen = ik.artikelen.concat(terug).sort((x, y) => x.naam.localeCompare(y.naam));
+  } else {
+    const weg = ik.artikelen.filter((a) => set.has(a.id)).map((a) => ({ ...a, actief: false }));
+    ik.artikelen = ik.artikelen.filter((a) => !set.has(a.id));
+    ik.inactief = (ik.inactief || []).concat(weg).sort((x, y) => x.naam.localeCompare(y.naam));
+  }
+  return true;
+}
+
+async function ikBulkDeactiveren() {
+  const ids = (ik.artLijst || []).filter((a) => a.actief !== false).map((a) => a.id);
+  if (!ids.length) return;
+  if (!confirm(`${ids.length} artikelen deactiveren? Ze verdwijnen uit de kassa en uit Tellen. Terugzetten kan via het filter Gedeactiveerd.`)) return;
+  if (await ikActiefZetten(ids, false)) { melding(`${ids.length} artikelen gedeactiveerd`); ikArtikelenTekenen(); }
+}
+
 // ------------------------------------------------------------ gebeurtenissen
 
 $("inkoop").addEventListener("click", async (e) => {
@@ -2920,6 +2965,7 @@ $("inkoop").addEventListener("click", async (e) => {
   if (actie === "tel-leeg" && confirm("Alle getelde aantallen wissen?")) { ik.telling = []; ikBewaar(); ikTellenTekenen(); }
   if (actie === "tel-opslaan") await ikTellingOpslaan();
   if (actie === "artfilter") { ik.artFilter = b.dataset.f; ikArtikelenTekenen(); }
+  if (actie === "bulkuit") { await ikBulkDeactiveren(); }
 });
 
 $("inkoop").addEventListener("keydown", (e) => {
@@ -3007,6 +3053,15 @@ $("inkoop").addEventListener("change", (e) => {
   if (t.dataset.ikTel != null) ikLeveringTekenen();
   if (t.dataset.ikVeld) ikArtikelVeld(t);
   if (t.dataset.ikVoorraad) ikVoorraadAanpassen(t);
+  if (t.dataset.ikActief) {
+    const a = ikArtikel(t.closest("tr").dataset.id);
+    t.disabled = true;
+    ikActiefZetten([a.id], t.checked).then((ok) => {
+      if (!ok) { t.checked = !t.checked; t.disabled = false; return; }
+      melding(`${a.naam}: ${t.checked ? "weer actief (staat binnen 2 minuten in de kassa)" : "gedeactiveerd"}`);
+      ikArtikelenTekenen();
+    });
+  }
 });
 
 // Slepen van een PDF op het uploadvak.

@@ -348,6 +348,7 @@ ul.regels.ob-regels li { grid-template-columns: 24px 3.4ch 1fr; padding: 5px 16p
 .ik-scan input { flex: 1 1 220px; min-width: 0; font: inherit; font-size: 1.1rem; padding: 12px 14px; border: 2px solid var(--ink); border-radius: 10px; background: var(--paper); color: var(--ink); }
 .ik-scan input:focus { border-color: var(--graan); }
 .ik-vr { width: 70px; text-align: right; font: inherit; font-family: var(--font-mono); padding: 4px 6px; border: 1.5px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.ik-vr.leeg { border-color: #c62828; background: #fdecea; }
 .ik-regel.telfout { outline: 3px solid #c62828; outline-offset: -3px; background: #fdecea; }
 .ik-telkaart { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 16px 18px; margin: 4px 0 10px; border: 2px solid var(--graan); border-radius: 12px; background: var(--paper); }
 .ik-telkaart .tk-info { flex: 1 1 260px; min-width: 0; }
@@ -2523,7 +2524,7 @@ function ikTellenTekenen() {
     ${ikTelKaart()}
     ${ik.tellingWachtEan ? `<div class="ik-wacht">Barcode <b>${esc(ik.tellingWachtEan)}</b> is onbekend. Zoek het product en tik erop om de barcode te koppelen. <button type="button" class="btn stil" data-ik="telwacht-weg">Annuleren</button></div>` : ""}
     <div class="ik-zoek" style="display:flex;gap:8px"><input id="ikTelZoek" style="flex:1" placeholder="Of zoek op naam (zonder barcode)" value="${esc(ik.telZoek)}" autocomplete="off"><button type="button" class="btn" data-ik="tel-zoekknop2">Zoeken</button></div>
-    <p class="ik-uitleg" style="font-size:.8rem;opacity:.6">Versie tellen: 3-12 12:20</p>
+    <p class="ik-uitleg" style="font-size:.8rem;opacity:.6">Versie tellen: 3-12 13:25</p>
     ${zoekRes.length ? `<div class="ik-resultaten">${zoekRes.map((a) => `<button type="button" data-ik="tel-kies" data-id="${a.id}">${esc(a.naam)} <span class="ik-sub" style="display:inline">${a.ean ? esc(a.ean) : "geen barcode"}</span></button>`).join("")}</div>` : ""}
     <ul class="ik-regels" style="margin-top:12px">
       ${regels.length ? regels.map(({ t, i, a }) => `
@@ -2711,7 +2712,7 @@ function ikArtikelenTekenen() {
     </div>
     <p class="ik-uitleg" style="margin-bottom:10px">Voorraad aanpassen (breuk, over de datum, recount): typ de nieuwe stand in de kolom Voorraad en druk op Enter. Klik in een naam of barcode om die te wijzigen; scannen in het barcodeveld kan ook. Barcodes worden ook gekoppeld als je ze bij een levering of telling scant.</p>
     <div class="ik-tabelwrap"><table class="ik-tabel">
-      <thead><tr><th>Naam</th><th>Odin-nr</th><th>Barcode</th><th class="n">Per doos</th><th class="n">Inkoop</th><th class="n">Advies</th><th class="n">Voorraad</th></tr></thead>
+      <thead><tr><th>Naam</th><th>Odin-nr</th><th>Barcode</th><th class="n">Per doos</th><th class="n">Inkoop</th><th class="n">Advies</th><th class="n">Verkoop</th><th class="n">Voorraad</th></tr></thead>
       <tbody>${lijst.slice(0, 400).map((a) => `
         <tr data-id="${a.id}">
           <td><input value="${esc(a.naam)}" data-ik-veld="naam" aria-label="Naam"></td>
@@ -2720,6 +2721,7 @@ function ikArtikelenTekenen() {
           <td class="n">${a.besteleenheid != null ? ikGetal(a.besteleenheid) + (a.soort === "grondstof" ? " kg" : "") : ""}</td>
           <td class="n">${ikEuro(a.inkoopprijs)}</td>
           <td class="n">${ikEuro(a.adviesprijs)}</td>
+          <td class="n"><input class="ik-vr${a.prijs == null ? " leeg" : ""}" value="${a.prijs != null ? String(a.prijs).replace(".", ",") : ""}" placeholder="${a.adviesprijs != null ? String(a.adviesprijs).replace(".", ",") : "–"}" data-ik-veld="prijs" inputmode="decimal" aria-label="Verkoopprijs" title="${a.plu != null ? "PLU " + a.plu : "Nog niet in de kassa: vul een verkoopprijs in"}"></td>
           <td class="n">${a.eigen_voorraad ? `<input class="ik-vr" value="${ikGetal(ik.voorraad.get(a.id) ?? 0)}" data-ik-voorraad="1" inputmode="decimal" aria-label="Voorraad">` : ikGetal(ik.voorraad.get(a.id) ?? 0)}${a.soort === "grondstof" ? " kg" : ""}</td>
         </tr>`).join("")}</tbody>
     </table></div>
@@ -2748,11 +2750,35 @@ async function ikVoorraadAanpassen(input) {
   melding(`${a.naam}: voorraad ${ikGetal(oud)} → ${ikGetal(n)}`);
 }
 
+// Verkoopprijs opslaan. Een artikel zonder PLU krijgt er een (vanaf 90000),
+// anders verschijnt het niet in de kassa.
+async function ikPrijsOpslaan(input, a, waarde) {
+  const terug = () => { input.value = a.prijs != null ? String(a.prijs).replace(".", ",") : ""; };
+  if (waarde === "") { terug(); return; }
+  const n = Number(waarde.replace(/€|\s/g, "").replace(",", "."));
+  if (!Number.isFinite(n) || n <= 0 || n >= 10000) { melding("Typ een geldige prijs, bijv. 4,29", true); terug(); return; }
+  const prijs = Math.round(n * 100) / 100;
+  if (a.prijs != null && Math.abs(Number(a.prijs) - prijs) < 0.001) { terug(); return; }
+  const wijzig = { prijs };
+  if (a.plu == null) {
+    const { data: max } = await sb.from("artikelen").select("plu").gte("plu", 90000).order("plu", { ascending: false }).limit(1).maybeSingle();
+    wijzig.plu = Math.max(89999, max && max.plu ? max.plu : 0) + 1;
+  }
+  const { error } = await sb.from("artikelen").update(wijzig).eq("id", a.id);
+  if (error) { melding("Opslaan lukte niet: " + error.message, true); terug(); return; }
+  Object.assign(a, wijzig);
+  input.classList.remove("leeg");
+  input.value = String(prijs).replace(".", ",");
+  input.title = "PLU " + a.plu;
+  melding(wijzig.plu ? `${a.naam}: € ${input.value}, PLU ${a.plu} (staat binnen 10 minuten in de kassa)` : `${a.naam}: verkoopprijs € ${input.value}`);
+}
+
 async function ikArtikelVeld(input) {
   const id = input.closest("tr").dataset.id;
   const a = ikArtikel(id);
   const veld = input.dataset.ikVeld;
   let waarde = input.value.trim();
+  if (veld === "prijs") { await ikPrijsOpslaan(input, a, waarde); return; }
   if (veld === "ean") {
     waarde = waarde.replace(/\D/g, "") || null;
     if (waarde && !/^\d{8,14}$/.test(waarde)) { melding("Een barcode heeft 8 tot 14 cijfers", true); input.value = a.ean || ""; return; }

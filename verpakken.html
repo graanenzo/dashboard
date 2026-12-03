@@ -347,6 +347,7 @@ ul.regels.ob-regels li { grid-template-columns: 24px 3.4ch 1fr; padding: 5px 16p
 .ik-scan { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 10px 0; }
 .ik-scan input { flex: 1 1 220px; min-width: 0; font: inherit; font-size: 1.1rem; padding: 12px 14px; border: 2px solid var(--ink); border-radius: 10px; background: var(--paper); color: var(--ink); }
 .ik-scan input:focus { border-color: var(--graan); }
+.ik-regel.telfout { outline: 3px solid #c62828; outline-offset: -3px; background: #fdecea; }
 .ik-telkaart { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 16px 18px; margin: 4px 0 10px; border: 2px solid var(--graan); border-radius: 12px; background: var(--paper); }
 .ik-telkaart .tk-info { flex: 1 1 260px; min-width: 0; }
 .ik-telkaart .tk-naam { font-size: 1.5rem; font-weight: 700; line-height: 1.2; }
@@ -2514,11 +2515,11 @@ function ikTellenTekenen() {
     ${ikTelKaart()}
     ${ik.tellingWachtEan ? `<div class="ik-wacht">Barcode <b>${esc(ik.tellingWachtEan)}</b> is onbekend. Zoek het product en tik erop om de barcode te koppelen. <button type="button" class="btn stil" data-ik="telwacht-weg">Annuleren</button></div>` : ""}
     <div class="ik-zoek" style="display:flex;gap:8px"><input id="ikTelZoek" style="flex:1" placeholder="Of zoek op naam (zonder barcode)" value="${esc(ik.telZoek)}" autocomplete="off"><button type="button" class="btn" data-ik="tel-zoekknop2">Zoeken</button></div>
-    <p class="ik-uitleg" style="font-size:.8rem;opacity:.6">Versie tellen: 3-12 11:00</p>
+    <p class="ik-uitleg" style="font-size:.8rem;opacity:.6">Versie tellen: 3-12 12:00</p>
     ${zoekRes.length ? `<div class="ik-resultaten">${zoekRes.map((a) => `<button type="button" data-ik="tel-kies" data-id="${a.id}">${esc(a.naam)} <span class="ik-sub" style="display:inline">${a.ean ? esc(a.ean) : "geen barcode"}</span></button>`).join("")}</div>` : ""}
     <ul class="ik-regels" style="margin-top:12px">
       ${regels.length ? regels.map(({ t, i, a }) => `
-        <li class="ik-regel" data-iktel="${i}">
+        <li class="ik-regel${ik.telFout && ik.telFout.has(t.artikel_id) ? " telfout" : ""}" data-iktel="${i}">
           <div><div class="ik-naam">${esc(a.naam)}</div>
             <div class="ik-sub"><span>volgens systeem: ${ikGetal(ik.voorraad.get(a.id) ?? 0)} ${a.soort === "grondstof" || a.soort === "mengsel" ? "kg" : "st"}</span>${a.ean ? `<span class="mono">${esc(a.ean)}</span>` : ""}</div></div>
           <div class="ik-tel">
@@ -2575,7 +2576,7 @@ function ikTelAantalBewaar(v) {
   const t = ik.telling.find((x) => x.artikel_id === ik.telLaatste);
   if (!t || v === "") return false;
   const n = Number(v.replace(/\./g, "").replace(",", "."));
-  if (!Number.isFinite(n) || n < 0) return false;
+  if (!Number.isFinite(n) || n < 0 || n > 9999) return false;
   t.geteld = Math.round(n * 1000) / 1000;
   ikBewaar();
   return true;
@@ -2649,6 +2650,17 @@ async function ikTellenScan(code) {
 async function ikTellingOpslaan() {
   const regels = ik.telling.filter((t) => ikArtikel(t.artikel_id));
   if (!regels.length) return;
+  // Een barcode die per ongeluk als aantal is opgeslagen, eerst laten corrigeren.
+  const fout = regels.filter((t) => !(Number(t.geteld) >= 0 && Number(t.geteld) <= 9999));
+  if (fout.length) {
+    ik.telFout = new Set(fout.map((t) => t.artikel_id));
+    ikTellenTekenen();
+    const eerste = document.querySelector(".ik-regel.telfout input");
+    if (eerste) { eerste.scrollIntoView({ block: "center" }); eerste.focus(); eerste.select(); }
+    melding(`Bij ${fout.length} product${fout.length === 1 ? "" : "en"} staat een onmogelijk aantal (waarschijnlijk een barcode): ${fout.map((t) => ikArtikel(t.artikel_id).naam).join(", ")}. Pas het aantal aan (rood gemarkeerd) en sla opnieuw op.`, true);
+    return;
+  }
+  ik.telFout = null;
   if (!confirm(`De voorraad van ${regels.length} product${regels.length === 1 ? "" : "en"} wordt gelijk gezet aan de telling. Doorgaan?`)) return;
   const { data, error } = await sb.rpc("voorraad_telling_boeken", { p: { regels: regels.map((t) => ({ artikel_id: t.artikel_id, geteld: Number(t.geteld) })) } });
   if (error) { melding("Opslaan lukte niet: " + error.message, true); return; }
@@ -2828,9 +2840,27 @@ $("inkoop").addEventListener("input", (e) => {
     return;
   }
   if (t.dataset.ikTteld != null) {
+    // Even wachten: een scanner typt snel achter elkaar, een mens niet. Zo
+    // wordt een barcode in dit vak nooit als aantal bewaard.
     const x = ik.telling[Number(t.dataset.ikTteld)];
-    x.geteld = Math.max(0, Number(t.value.replace(",", ".")) || 0);
-    ikBewaar();
+    clearTimeout(ikScanPauze.r);
+    ikScanPauze.r = setTimeout(() => {
+      const w = t.value.trim();
+      if (/^\d{6,}$/.test(w)) {
+        const oud = String(x.geteld);
+        const code = w.startsWith(oud) && w.length - oud.length >= 8 ? w.slice(oud.length) : w;
+        t.value = x.geteld;
+        ikTellenScan(code);
+        return;
+      }
+      if (w === "") return;
+      const n = Number(w.replace(",", "."));
+      if (!Number.isFinite(n) || n < 0 || n > 9999) { melding("Typ een aantal tussen 0 en 9999", true); return; }
+      x.geteld = n;
+      if (ik.telFout) ik.telFout.delete(x.artikel_id);
+      t.closest(".ik-regel")?.classList.remove("telfout");
+      ikBewaar();
+    }, 300);
   }
   if (t.id === "ikTelZoek") {
     // Een scan die in het zoekvak terechtkomt, gewoon als scan verwerken.

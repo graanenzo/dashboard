@@ -2509,10 +2509,12 @@ function ikTellenTekenen() {
     <p class="ik-uitleg" style="margin:12px 0">Scan alles wat in het schap en het magazijn staat: elke scan telt één stuk. Bij <b>Telling opslaan</b> wordt de voorraad van de getelde producten gelijk gezet aan wat je geteld hebt. Producten die je niet scant, blijven zoals ze waren.</p>
     <div class="ik-scan">
       <input id="ikTelScan" inputmode="numeric" autocomplete="off" placeholder="Scan een product" aria-label="Barcode scannen">
+      <button type="button" class="btn ok" data-ik="tel-zoekknop">Zoeken</button>
     </div>
     ${ikTelKaart()}
     ${ik.tellingWachtEan ? `<div class="ik-wacht">Barcode <b>${esc(ik.tellingWachtEan)}</b> is onbekend. Zoek het product en tik erop om de barcode te koppelen. <button type="button" class="btn stil" data-ik="telwacht-weg">Annuleren</button></div>` : ""}
-    <div class="ik-zoek"><input id="ikTelZoek" placeholder="Of zoek op naam (zonder barcode)" value="${esc(ik.telZoek)}" autocomplete="off"></div>
+    <div class="ik-zoek" style="display:flex;gap:8px"><input id="ikTelZoek" style="flex:1" placeholder="Of zoek op naam (zonder barcode)" value="${esc(ik.telZoek)}" autocomplete="off"><button type="button" class="btn" data-ik="tel-zoekknop2">Zoeken</button></div>
+    <p class="ik-uitleg" style="font-size:.8rem;opacity:.6">Versie tellen: 3-12 11:00</p>
     ${zoekRes.length ? `<div class="ik-resultaten">${zoekRes.map((a) => `<button type="button" data-ik="tel-kies" data-id="${a.id}">${esc(a.naam)} <span class="ik-sub" style="display:inline">${a.ean ? esc(a.ean) : "geen barcode"}</span></button>`).join("")}</div>` : ""}
     <ul class="ik-regels" style="margin-top:12px">
       ${regels.length ? regels.map(({ t, i, a }) => `
@@ -2638,6 +2640,7 @@ async function ikTellenScan(code) {
   if (!a) { ik.tellingWachtEan = code.replace(/\D/g, ""); melding("Onbekende barcode: zoek het product om te koppelen"); ikTellenTekenen(); $("ikTelZoek").focus(); return; }
   if (!a.eigen_voorraad) { melding(`${a.naam}: hiervan wordt geen voorraad bijgehouden (alleen Odin)`, true); return; }
   ikTelOp(a.id, 1);
+  ik.telZoek = "";
   ik.telLaatste = a.id;
   ik.telFocusAantal = true;
   ikTellenTekenen();
@@ -2718,6 +2721,16 @@ $("inkoop").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-ik]");
   if (!b) return;
   const actie = b.dataset.ik;
+  if (actie === "tel-zoekknop" || actie === "tel-zoekknop2") {
+    // Zoekknop: barcode in een van beide vakken → product openen; tekst → zoeken op naam.
+    const vakken = [$("ikTelScan"), $("ikTelZoek")].filter(Boolean);
+    const code = vakken.map((v) => v.value.trim()).find((v) => /^\d{6,14}$/.test(v.replace(/\D/g, "")) && /^[\d\s-]+$/.test(v));
+    if (code) { vakken.forEach((v) => (v.value = "")); ik.telZoek = ""; ikTellenScan(code.replace(/\D/g, "")); return; }
+    const tekst = ($("ikTelZoek") && $("ikTelZoek").value.trim()) || ($("ikTelScan") && $("ikTelScan").value.trim()) || "";
+    ik.telZoek = tekst; ikTellenTekenen();
+    if (tekst && !ikZoekArtikelen(tekst).length) melding("Niets gevonden voor “" + tekst + "”", true);
+    return;
+  }
   if (actie === "tkey") {
     // Cijfertoetsen: de eerste toets na een scan vervangt het aantal.
     const f = $("ikTelAantal");
@@ -2860,6 +2873,7 @@ $("inkoop").addEventListener("drop", (e) => { const d = e.target.closest("#ikDro
 
 // Een scanner die "typt" terwijl er geen invoerveld actief is: toch opvangen.
 let ikBuffer = "", ikBufferTijd = 0;
+let ikBufferTimer = null;
 document.addEventListener("keydown", (e) => {
   if ($("inkoop").hidden) return;
   const t = e.target;
@@ -2867,8 +2881,20 @@ document.addEventListener("keydown", (e) => {
   const nu = Date.now();
   if (nu - ikBufferTijd > 80) ikBuffer = "";
   ikBufferTijd = nu;
-  if (/^\d$/.test(e.key)) { ikBuffer += e.key; return; }
+  if (/^\d$/.test(e.key)) {
+    ikBuffer += e.key;
+    // Scanner zonder Enter: na een korte stilte de buffer als scan verwerken.
+    clearTimeout(ikBufferTimer);
+    ikBufferTimer = setTimeout(() => {
+      if (ikBuffer.length < 8) return;
+      const code = ikBuffer; ikBuffer = "";
+      if (ik.tab === "levering") ikLeveringScan(code);
+      else if (ik.tab === "tellen") ikTellenScan(code);
+    }, 250);
+    return;
+  }
   if (e.key === "Enter" && ikBuffer.length >= 8) {
+    clearTimeout(ikBufferTimer);
     const code = ikBuffer; ikBuffer = "";
     e.preventDefault();
     if (ik.tab === "levering") ikLeveringScan(code);

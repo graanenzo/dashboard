@@ -1962,7 +1962,8 @@ const ik = {
   wachtEan: null,      // gescande barcode die nog aan een regel gekoppeld moet worden
   telling: [],         // [{ artikel_id, geteld }]
   tellingWachtEan: null,
-  telLaatste: null,    // artikel dat het laatst gescand is (kaart met naam, prijs en aantal)
+  telLaatste: null,
+  telModus: (() => { try { return localStorage.getItem("gz-ik-telmodus") || "vervangen"; } catch (e) { return "vervangen"; } })(),    // artikel dat het laatst gescand is (kaart met naam, prijs en aantal)
   zoek: "",
   telZoek: "",
   artFilter: "alle",
@@ -2508,7 +2509,13 @@ function ikTellenTekenen() {
   const zoekRes = ik.telZoek.trim().length >= 2 ? ikZoekArtikelen(ik.telZoek).slice(0, 12) : [];
   const regels = ik.telling.map((t, i) => ({ t, i, a: ikArtikel(t.artikel_id) })).filter((x) => x.a);
   el.innerHTML = `
-    <p class="ik-uitleg" style="margin:12px 0">Scan alles wat in het schap en het magazijn staat: elke scan telt één stuk. Bij <b>Telling opslaan</b> wordt de voorraad van de getelde producten gelijk gezet aan wat je geteld hebt. Producten die je niet scant, blijven zoals ze waren.</p>
+    <nav class="tabs sm-tabs" style="margin-top:12px">
+      <button type="button" data-ik="telmodus" data-m="vervangen" aria-pressed="${ik.telModus === "vervangen"}">Voorraad vervangen</button>
+      <button type="button" data-ik="telmodus" data-m="optellen" aria-pressed="${ik.telModus === "optellen"}">Erbij tellen</button>
+    </nav>
+    <p class="ik-uitleg" style="margin:8px 0 12px">${ik.telModus === "optellen"
+      ? `<b>Erbij tellen:</b> wat je nu scant, komt <b>bovenop</b> de voorraad die er al staat (bijvoorbeeld het magazijn na de winkel). Bij <b>Telling opslaan</b> wordt het opgeteld.`
+      : `<b>Voorraad vervangen:</b> bij <b>Telling opslaan</b> wordt de voorraad gelijk gezet aan wat je geteld hebt. Producten die je niet scant, blijven zoals ze waren.`}</p>
     <div class="ik-scan">
       <input id="ikTelScan" inputmode="numeric" autocomplete="off" placeholder="Scan een product" aria-label="Barcode scannen">
       <button type="button" class="btn ok" data-ik="tel-zoekknop">Zoeken</button>
@@ -2516,13 +2523,13 @@ function ikTellenTekenen() {
     ${ikTelKaart()}
     ${ik.tellingWachtEan ? `<div class="ik-wacht">Barcode <b>${esc(ik.tellingWachtEan)}</b> is onbekend. Zoek het product en tik erop om de barcode te koppelen. <button type="button" class="btn stil" data-ik="telwacht-weg">Annuleren</button></div>` : ""}
     <div class="ik-zoek" style="display:flex;gap:8px"><input id="ikTelZoek" style="flex:1" placeholder="Of zoek op naam (zonder barcode)" value="${esc(ik.telZoek)}" autocomplete="off"><button type="button" class="btn" data-ik="tel-zoekknop2">Zoeken</button></div>
-    <p class="ik-uitleg" style="font-size:.8rem;opacity:.6">Versie tellen: 3-12 12:05</p>
+    <p class="ik-uitleg" style="font-size:.8rem;opacity:.6">Versie tellen: 3-12 12:20</p>
     ${zoekRes.length ? `<div class="ik-resultaten">${zoekRes.map((a) => `<button type="button" data-ik="tel-kies" data-id="${a.id}">${esc(a.naam)} <span class="ik-sub" style="display:inline">${a.ean ? esc(a.ean) : "geen barcode"}</span></button>`).join("")}</div>` : ""}
     <ul class="ik-regels" style="margin-top:12px">
       ${regels.length ? regels.map(({ t, i, a }) => `
         <li class="ik-regel${ik.telFout && ik.telFout.has(t.artikel_id) ? " telfout" : ""}" data-iktel="${i}">
           <div><div class="ik-naam">${esc(a.naam)}</div>
-            <div class="ik-sub"><span>volgens systeem: ${ikGetal(ik.voorraad.get(a.id) ?? 0)} ${a.soort === "grondstof" || a.soort === "mengsel" ? "kg" : "st"}</span>${a.ean ? `<span class="mono">${esc(a.ean)}</span>` : ""}</div></div>
+            <div class="ik-sub"><span>volgens systeem: ${ikGetal(ik.voorraad.get(a.id) ?? 0)} ${a.soort === "grondstof" || a.soort === "mengsel" ? "kg" : "st"}${ik.telModus === "optellen" ? ` → na opslaan: <b>${ikGetal((ik.voorraad.get(a.id) ?? 0) + Number(t.geteld))}</b>` : ""}</span>${a.ean ? `<span class="mono">${esc(a.ean)}</span>` : ""}</div></div>
           <div class="ik-tel">
             <button type="button" data-ik="tmin" aria-label="Eén minder">−</button>
             <input type="number" inputmode="decimal" min="0" step="any" value="${t.geteld}" data-ik-tteld="${i}" aria-label="Geteld">
@@ -2559,7 +2566,7 @@ function ikTelKaart() {
         <div class="tk-prijs">${ikEuro(a.prijs)}${kg ? " /kg" : ""}</div>
         <div class="tk-sub">${a.plu != null ? "PLU " + a.plu + " · " : ""}${a.ean ? esc(a.ean) : "geen barcode"}</div>
       </div>
-      <label>Aantal geteld
+      <label>${ik.telModus === "optellen" ? `Erbij (nu ${ikGetal(ik.voorraad.get(a.id) ?? 0)})` : "Aantal geteld"}
         <input id="ikTelAantal" type="text" inputmode="none" autocomplete="off" value="${ikGetal(t.geteld)}" aria-label="Aantal geteld">
       </label>
       <div class="tk-pad">
@@ -2662,8 +2669,21 @@ async function ikTellingOpslaan() {
     return;
   }
   ik.telFout = null;
-  if (!confirm(`De voorraad van ${regels.length} product${regels.length === 1 ? "" : "en"} wordt gelijk gezet aan de telling. Doorgaan?`)) return;
-  const { data, error } = await sb.rpc("voorraad_telling_boeken", { p: { regels: regels.map((t) => ({ artikel_id: t.artikel_id, geteld: Number(t.geteld) })) } });
+  const optellen = ik.telModus === "optellen";
+  if (!confirm(optellen
+    ? `De getelde aantallen van ${regels.length} product${regels.length === 1 ? "" : "en"} worden opgeteld bij de voorraad die er al staat. Doorgaan?`
+    : `De voorraad van ${regels.length} product${regels.length === 1 ? "" : "en"} wordt gelijk gezet aan de telling. Doorgaan?`)) return;
+  if (optellen) {
+    // Actuele stand ophalen vlak voor het opslaan (er kan intussen verkocht zijn).
+    try {
+      const vr = await sbAlles(() => sb.from("v_voorraad").select("artikel_id, voorraad").order("artikel_id"));
+      ik.voorraad = new Map(vr.map((v) => [v.artikel_id, Number(v.voorraad)]));
+    } catch (e) { melding("Voorraad ophalen lukte niet: " + (e.message || e), true); return; }
+  }
+  const { data, error } = await sb.rpc("voorraad_telling_boeken", { p: {
+    notitie: optellen ? "Erbij geteld" : null,
+    regels: regels.map((t) => ({ artikel_id: t.artikel_id, geteld: optellen ? Math.round(((ik.voorraad.get(t.artikel_id) ?? 0) + Number(t.geteld)) * 1000) / 1000 : Number(t.geteld) })),
+  } });
   if (error) { melding("Opslaan lukte niet: " + error.message, true); return; }
   melding(`Telling opgeslagen (${data} correctie${data === 1 ? "" : "s"})`);
   ik.telling = [];
@@ -2756,6 +2776,12 @@ $("inkoop").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-ik]");
   if (!b) return;
   const actie = b.dataset.ik;
+  if (actie === "telmodus") {
+    ik.telModus = b.dataset.m;
+    try { localStorage.setItem("gz-ik-telmodus", ik.telModus); } catch (e) {}
+    ikTellenTekenen();
+    return;
+  }
   if (actie === "tel-zoekknop" || actie === "tel-zoekknop2") {
     // Zoekknop: barcode in een van beide vakken → product openen; tekst → zoeken op naam.
     const vakken = [$("ikTelScan"), $("ikTelZoek")].filter(Boolean);

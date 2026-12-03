@@ -2790,6 +2790,7 @@ $("inkoop").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   if (e.target.id === "ikScan") { e.preventDefault(); const v = e.target.value.trim(); e.target.value = ""; if (v) ikLeveringScan(v); }
   if (e.target.id === "ikTelAantal") { e.preventDefault(); ikTelAantalKlaar(e.target); return; }
+  if (e.target.id === "ikTelZoek" && /^\d{8,14}$/.test(e.target.value.trim())) { e.preventDefault(); clearTimeout(ikScanPauze.z); const v = e.target.value.trim(); ik.telZoek = ""; ikTellenScan(v); return; }
   if (e.target.id === "ikTelScan") { e.preventDefault(); const v = e.target.value.trim(); e.target.value = ""; if (v) ikTellenScan(v); }
   if (e.target.dataset.ikVeld) { e.preventDefault(); e.target.blur(); }
 });
@@ -2819,6 +2820,16 @@ $("inkoop").addEventListener("input", (e) => {
     ikBewaar();
   }
   if (t.id === "ikTelZoek") {
+    // Een scan die in het zoekvak terechtkomt, gewoon als scan verwerken.
+    clearTimeout(ikScanPauze.z);
+    if (/^\d{8,14}$/.test(t.value.trim())) {
+      ikScanPauze.z = setTimeout(() => {
+        const v = t.value.trim();
+        if (!/^\d{8,14}$/.test(v)) return;
+        ik.telZoek = "";
+        ikTellenScan(v);
+      }, 250);
+    }
     ik.telZoek = t.value;
     const pos = t.selectionStart;
     ikTellenTekenen();

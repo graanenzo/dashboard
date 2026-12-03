@@ -571,7 +571,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-03 14:10";
+const VERSIE = "2026-12-03 14:50";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -2718,7 +2718,7 @@ async function ikTellingOpslaan() {
 
 function ikArtikelenTekenen() {
   const el = $("ikArtikelen");
-  const odin = ik.artikelen.filter((a) => ik.odinId && a.leverancier_id === ik.odinId && a.leverancier_artnr);
+  const odin = ik.artikelen.filter((a) => ik.odinId && a.leverancier_id === ik.odinId && a.actief !== false);
   const zonder = odin.filter((a) => !a.ean).length;
   let lijst = ik.zoek.trim() ? odin.filter((a) => ikZoekArtikelen(ik.zoek).includes(a)) : odin;
   if (ik.artFilter === "zonder") lijst = lijst.filter((a) => !a.ean);
@@ -2735,7 +2735,7 @@ function ikArtikelenTekenen() {
     <p class="ik-uitleg" style="margin-bottom:10px">Voorraad aanpassen (breuk, over de datum, recount): typ de nieuwe stand in de kolom Voorraad en druk op Enter. Klik in een naam of barcode om die te wijzigen; scannen in het barcodeveld kan ook. Barcodes worden ook gekoppeld als je ze bij een levering of telling scant.</p>
     <div class="ik-tabelwrap"><table class="ik-tabel">
       <thead><tr><th>Naam</th><th>Odin-nr</th><th>Barcode</th><th class="n">Per doos</th><th class="n">Inkoop</th><th class="n">Prijs</th><th class="n">Voorraad</th></tr></thead>
-      <tbody>${lijst.slice(0, 400).map((a) => `
+      <tbody>${lijst.slice(0, 1000).map((a) => `
         <tr data-id="${a.id}">
           <td><input value="${esc(a.naam)}" data-ik-veld="naam" aria-label="Naam"></td>
           <td class="n">${esc(a.leverancier_artnr || "")}</td>
@@ -2746,7 +2746,7 @@ function ikArtikelenTekenen() {
           <td class="n">${a.eigen_voorraad ? `<input class="ik-vr" value="${ikGetal(ik.voorraad.get(a.id) ?? 0)}" data-ik-voorraad="1" inputmode="decimal" aria-label="Voorraad">` : ikGetal(ik.voorraad.get(a.id) ?? 0)}${a.soort === "grondstof" ? " kg" : ""}</td>
         </tr>`).join("")}</tbody>
     </table></div>
-    ${lijst.length > 400 ? `<p class="ik-uitleg">Eerste 400 van ${lijst.length}; zoek om te verfijnen.</p>` : ""}`;
+    ${lijst.length > 1000 ? `<p class="ik-uitleg">Eerste 1000 van ${lijst.length}; zoek om te verfijnen.</p>` : ""}`;
 }
 
 // Voorraad van één artikel gelijk zetten (zelfde boeking als een telling).

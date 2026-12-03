@@ -571,7 +571,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-03 15:35";
+const VERSIE = "2026-12-03 15:45";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -2382,7 +2382,7 @@ function ikLeveringTekenen() {
     <div class="ik-scan">
       <input id="ikScan" inputmode="numeric" autocomplete="off" placeholder="Scan een product (of typ de barcode en Enter)" aria-label="Barcode scannen">
     </div>
-    ${ik.wachtEan ? `<div class="ik-wacht">Barcode <b>${esc(ik.wachtEan)}</b> is nog onbekend. Tik hieronder op het product waar hij bij hoort. <button type="button" class="btn stil" data-ik="wacht-weg">Annuleren</button></div>` : ""}
+    ${ik.wachtEan ? `<div class="ik-wacht">Barcode <b>${esc(ik.wachtEan)}</b> ${ikOpEan(ik.wachtEan) ? `hoort bij <b>${esc(ikOpEan(ik.wachtEan).naam)}</b> (nog zonder dit Odin-nummer). Tik hieronder op de regel van de bon waar het bij hoort.` : "is nog onbekend. Tik hieronder op het product waar hij bij hoort."} <button type="button" class="btn stil" data-ik="wacht-weg">Annuleren</button></div>` : ""}
     <ul class="ik-regels" style="margin-top:10px">
       ${volgorde.map(({ r, i }) => ikRegelHtml(r, i)).join("")}
     </ul>
@@ -2449,7 +2449,17 @@ async function ikLeveringScan(code) {
     const a = ikOpEan(n);
     if (a) {
       i = L.regels.findIndex((r) => r.artikel_id === a.id);
-      if (i < 0) { melding(`${a.naam} staat niet op deze afleverbon`, true); return; }
+      if (i < 0) {
+        // Bestaand artikel zonder (dit) Odin-nummer, terwijl de bon nieuwe artikelen heeft:
+        // laat de gebruiker de juiste regel aantikken, dan wordt het daaraan gekoppeld.
+        if (L.regels.some((r) => !r.artikel_id && !r.overslaan)) {
+          ik.wachtEan = n;
+          melding(`Deze barcode hoort bij “${a.naam}”. Tik op de regel op de bon waar dit product bij hoort.`);
+          ikLeveringTekenen();
+          return;
+        }
+        melding(`${a.naam} staat niet op deze afleverbon`, true); return;
+      }
     }
   }
   if (i < 0) {
@@ -2482,7 +2492,11 @@ async function ikKoppel(i) {
     const a = ikArtikel(r.artikel_id);
     if (a) a.ean = ean;
   } else {
-    r.nieuwEan = ean;
+    // Hoort de barcode al bij een bestaand artikel? Dan deze regel aan dat artikel koppelen
+    // (bij boeken krijgt het het Odin-nummer) in plaats van een nieuw artikel te maken.
+    const bestaand = ikOpEan(ikNorm(ean));
+    if (bestaand) { r.artikel_id = bestaand.id; delete r.nieuweNaam; }
+    else r.nieuwEan = ean;
   }
   ik.wachtEan = null;
   r.geteld = (r.geteld || 0) + 1;

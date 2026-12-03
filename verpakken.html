@@ -2531,6 +2531,7 @@ function ikTellenTekenen() {
     </div>`;
   if (ik.telFocusAantal && $("ikTelAantal")) {
     ik.telFocusAantal = false;
+    ik.telGetypt = "";
     const f = $("ikTelAantal");
     f.focus({ preventScroll: true });
     f.select();
@@ -2553,21 +2554,50 @@ function ikTelKaart() {
       <label>Aantal geteld
         <input id="ikTelAantal" type="text" inputmode="decimal" autocomplete="off" value="${ikGetal(t.geteld)}" aria-label="Aantal geteld">
       </label>
-      <div class="tk-sub" style="flex-basis:100%">Typ het aantal en druk op Enter, of scan meteen het volgende product (elke scan telt er één bij).</div>
+      <div class="tk-sub" style="flex-basis:100%">Typ het aantal en scan meteen het volgende product; Enter is niet nodig. Zonder typen telt elke scan er één bij.</div>
     </div>`;
 }
 
-// Aantal uit de kaart overnemen. Een lange reeks cijfers is een scan die in het
-// aantalveld terechtkwam: die wordt als barcode verwerkt.
-function ikTelAantalKlaar(veld) {
-  const v = veld.value.trim();
-  if (/^\d{6,}$/.test(v)) { ikTellenScan(v); return; }
+// Aantal uit de kaart. Getypte aantallen worden vanzelf bewaard (na een korte
+// pauze), dus Enter is niet nodig: je scant gewoon het volgende product. De
+// scanner typt veel sneller dan een mens en eindigt met Enter; die cijfers
+// komen achter het getypte aantal in dit veld en worden als barcode verwerkt.
+function ikTelAantalBewaar(v) {
   const t = ik.telling.find((x) => x.artikel_id === ik.telLaatste);
-  if (t && v !== "") {
-    const n = Number(v.replace(/\./g, "").replace(",", "."));
-    if (Number.isFinite(n) && n >= 0) { t.geteld = Math.round(n * 1000) / 1000; ikBewaar(); }
-    else melding("Typ een getal", true);
+  if (!t || v === "") return false;
+  const n = Number(v.replace(/\./g, "").replace(",", "."));
+  if (!Number.isFinite(n) || n < 0) return false;
+  t.geteld = Math.round(n * 1000) / 1000;
+  ikBewaar();
+  return true;
+}
+
+function ikTelAantalInvoer(veld) {
+  clearTimeout(ikTelAantalInvoer.t);
+  ikTelAantalInvoer.t = setTimeout(() => {
+    const v = veld.value.trim();
+    if (/^\d{0,5}([.,]\d+)?$/.test(v) && v !== "" && ikTelAantalBewaar(v)) {
+      ik.telGetypt = v;
+      const i = ik.telling.findIndex((x) => x.artikel_id === ik.telLaatste);
+      const rij = document.querySelector(`input[data-ik-tteld="${i}"]`);
+      if (rij) rij.value = ik.telling[i].geteld;
+    }
+  }, 350);
+}
+
+function ikTelAantalKlaar(veld) {
+  clearTimeout(ikTelAantalInvoer.t);
+  const v = veld.value.trim();
+  const getypt = ik.telGetypt || "";
+  const rest = getypt && v.startsWith(getypt) ? v.slice(getypt.length) : v;
+  if (/^\d{6,}$/.test(rest)) {
+    if (rest !== v && getypt) ikTelAantalBewaar(getypt);
+    ik.telGetypt = "";
+    ikTellenScan(rest);
+    return;
   }
+  if (v !== "" && !ikTelAantalBewaar(v)) melding("Typ een getal", true);
+  ik.telGetypt = "";
   ikTellenTekenen();
   $("ikTelScan").focus({ preventScroll: true });
 }
@@ -2735,6 +2765,7 @@ $("inkoop").addEventListener("input", (e) => {
     if (st) li.classList.add(st);
     ikBewaar();
   }
+  if (t.id === "ikTelAantal") { ikTelAantalInvoer(t); return; }
   if (t.dataset.ikTteld != null) {
     const x = ik.telling[Number(t.dataset.ikTteld)];
     x.geteld = Math.max(0, Number(t.value.replace(",", ".")) || 0);

@@ -349,6 +349,7 @@ ul.regels.ob-regels li { grid-template-columns: 24px 3.4ch 1fr; padding: 5px 16p
 .ik-scan input:focus { border-color: var(--graan); }
 .ik-vr { width: 70px; text-align: right; font: inherit; font-family: var(--font-mono); padding: 4px 6px; border: 1.5px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
 .ik-vr.afwijkt { border-color: #e65100; background: #fff3e0; font-weight: 700; }
+.ik-advies { font-size: 11px; color: #e65100; margin-top: 2px; white-space: nowrap; }
 .ik-regel.telfout { outline: 3px solid #c62828; outline-offset: -3px; background: #fdecea; }
 .ik-telkaart { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 16px 18px; margin: 4px 0 10px; border: 2px solid var(--graan); border-radius: 12px; background: var(--paper); }
 .ik-telkaart .tk-info { flex: 1 1 260px; min-width: 0; }
@@ -570,7 +571,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-03 14:00";
+const VERSIE = "2026-12-03 14:10";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -2733,7 +2734,7 @@ function ikArtikelenTekenen() {
     </div>
     <p class="ik-uitleg" style="margin-bottom:10px">Voorraad aanpassen (breuk, over de datum, recount): typ de nieuwe stand in de kolom Voorraad en druk op Enter. Klik in een naam of barcode om die te wijzigen; scannen in het barcodeveld kan ook. Barcodes worden ook gekoppeld als je ze bij een levering of telling scant.</p>
     <div class="ik-tabelwrap"><table class="ik-tabel">
-      <thead><tr><th>Naam</th><th>Odin-nr</th><th>Barcode</th><th class="n">Per doos</th><th class="n">Inkoop</th><th class="n">Advies</th><th class="n">Verkoop</th><th class="n">Voorraad</th></tr></thead>
+      <thead><tr><th>Naam</th><th>Odin-nr</th><th>Barcode</th><th class="n">Per doos</th><th class="n">Inkoop</th><th class="n">Prijs</th><th class="n">Voorraad</th></tr></thead>
       <tbody>${lijst.slice(0, 400).map((a) => `
         <tr data-id="${a.id}">
           <td><input value="${esc(a.naam)}" data-ik-veld="naam" aria-label="Naam"></td>
@@ -2741,8 +2742,7 @@ function ikArtikelenTekenen() {
           <td><input class="ean" value="${esc(a.ean || "")}" data-ik-veld="ean" inputmode="numeric" placeholder="scan…" aria-label="Barcode"></td>
           <td class="n">${a.besteleenheid != null ? ikGetal(a.besteleenheid) + (a.soort === "grondstof" ? " kg" : "") : ""}</td>
           <td class="n">${ikEuro(a.inkoopprijs)}</td>
-          <td class="n">${ikEuro(a.adviesprijs)}</td>
-          <td class="n"><input class="ik-vr${ikPrijsAfwijkend(a) ? " afwijkt" : ""}" value="${a.prijs != null ? String(a.prijs).replace(".", ",") : ""}" placeholder="${a.adviesprijs != null ? String(a.adviesprijs).replace(".", ",") : "–"}" data-ik-veld="prijs" inputmode="decimal" aria-label="Verkoopprijs" title="${ikPrijsAfwijkend(a) ? "Wijkt af van de adviesprijs " + ikEuro(a.adviesprijs) + ". " : ""}${a.plu != null ? "PLU " + a.plu : "Nog niet in de kassa: vul een verkoopprijs in"}"></td>
+          <td class="n"><input class="ik-vr${ikPrijsAfwijkend(a) ? " afwijkt" : ""}" value="${a.prijs != null ? String(a.prijs).replace(".", ",") : ""}" placeholder="${a.adviesprijs != null ? String(a.adviesprijs).replace(".", ",") : "–"}" data-ik-veld="prijs" inputmode="decimal" aria-label="Verkoopprijs" title="${ikPrijsAfwijkend(a) ? "Wijkt af van de adviesprijs " + ikEuro(a.adviesprijs) + ". " : ""}${a.plu != null ? "PLU " + a.plu : "Nog niet in de kassa: vul een verkoopprijs in"}">${ikPrijsAfwijkend(a) ? `<div class="ik-advies">advies ${ikEuro(a.adviesprijs)}</div>` : ""}</td>
           <td class="n">${a.eigen_voorraad ? `<input class="ik-vr" value="${ikGetal(ik.voorraad.get(a.id) ?? 0)}" data-ik-voorraad="1" inputmode="decimal" aria-label="Voorraad">` : ikGetal(ik.voorraad.get(a.id) ?? 0)}${a.soort === "grondstof" ? " kg" : ""}</td>
         </tr>`).join("")}</tbody>
     </table></div>
@@ -2791,6 +2791,7 @@ async function ikPrijsOpslaan(input, a, waarde) {
   if (error) { melding("Opslaan lukte niet: " + error.message, true); terug(); return; }
   Object.assign(a, wijzig);
   input.classList.toggle("afwijkt", ikPrijsAfwijkend(a));
+  { const td = input.parentElement, o = td.querySelector(".ik-advies"); if (o) o.remove(); if (ikPrijsAfwijkend(a)) td.insertAdjacentHTML("beforeend", `<div class="ik-advies">advies ${ikEuro(a.adviesprijs)}</div>`); }
   input.value = String(prijs).replace(".", ",");
   input.title = "PLU " + a.plu;
   melding(wijzig.plu ? `${a.naam}: € ${input.value}, PLU ${a.plu} (staat binnen 10 minuten in de kassa)` : `${a.naam}: verkoopprijs € ${input.value}`);

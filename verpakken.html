@@ -571,7 +571,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-03 15:05";
+const VERSIE = "2026-12-03 15:30";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -2748,7 +2748,7 @@ function ikArtikelenTekenen() {
       <nav class="tabs sm-tabs" style="flex-wrap:wrap">
         ${filters.map(([k, t, bron, fn]) => `<button type="button" data-ik="artfilter" data-f="${k}" aria-pressed="${f[0] === k}">${t} <span class="n">${bron.filter(fn).length}</span></button>`).join("")}
       </nav>
-      ${bulk ? `<button type="button" class="knop" data-ik="bulkuit" style="margin-top:8px">Deze ${lijst.length} deactiveren</button>` : ""}
+      ${bulk ? `<button type="button" class="btn" data-ik="bulkuit" style="margin-top:8px">Deze ${lijst.length} deactiveren</button>` : ""}
     </div>
     <p class="ik-uitleg" style="margin-bottom:10px">Voorraad aanpassen (breuk, over de datum, recount): typ de nieuwe stand in de kolom Voorraad en druk op Enter. Klik in een naam of barcode om die te wijzigen; scannen in het barcodeveld kan ook. Barcodes worden ook gekoppeld als je ze bij een levering of telling scant.</p>
     <div class="ik-tabelwrap"><table class="ik-tabel">
@@ -2757,13 +2757,13 @@ function ikArtikelenTekenen() {
         <tr data-id="${a.id}"${a.actief === false ? ' style="opacity:.6"' : ""}>
           <td class="n"><input type="checkbox" data-ik-actief="1" ${a.actief === false ? "" : "checked"} aria-label="Actief"></td>
           <td><input value="${esc(a.naam)}" data-ik-veld="naam" aria-label="Naam"></td>
-          <td class="n">${esc(a.leverancier_artnr || "")}</td>
+          <td class="n">${a.leverancier_artnr ? esc(a.leverancier_artnr) : a.actief === false ? "" : `<button type="button" class="btn stil" data-ik="artkoppel">Koppel…</button>`}</td>
           <td><input class="ean" value="${esc(a.ean || "")}" data-ik-veld="ean" inputmode="numeric" placeholder="scan…" aria-label="Barcode"></td>
           <td class="n">${a.besteleenheid != null ? ikGetal(a.besteleenheid) + (a.soort === "grondstof" ? " kg" : "") : ""}</td>
           <td class="n">${ikEuro(a.inkoopprijs)}</td>
           <td class="n"><input class="ik-vr${ikPrijsAfwijkend(a) ? " afwijkt" : ""}" value="${a.prijs != null ? String(a.prijs).replace(".", ",") : ""}" placeholder="${a.adviesprijs != null ? String(a.adviesprijs).replace(".", ",") : "–"}" data-ik-veld="prijs" inputmode="decimal" aria-label="Verkoopprijs" title="${ikPrijsAfwijkend(a) ? "Wijkt af van de adviesprijs " + ikEuro(a.adviesprijs) + ". " : ""}${a.plu != null ? "PLU " + a.plu : "Nog niet in de kassa: vul een verkoopprijs in"}">${ikPrijsAfwijkend(a) ? `<div class="ik-advies">advies ${ikEuro(a.adviesprijs)}</div>` : ""}</td>
           <td class="n">${a.eigen_voorraad ? `<input class="ik-vr" value="${ikGetal(ik.voorraad.get(a.id) ?? 0)}" data-ik-voorraad="1" inputmode="decimal" aria-label="Voorraad">` : ikGetal(ik.voorraad.get(a.id) ?? 0)}${a.soort === "grondstof" ? " kg" : ""}</td>
-        </tr>`).join("")}</tbody>
+        </tr>${ik.koppelId === a.id ? ikKoppelRij(a) : ""}`).join("")}</tbody>
     </table></div>
     ${lijst.length > 1000 ? `<p class="ik-uitleg">Eerste 1000 van ${lijst.length}; zoek om te verfijnen.</p>` : ""}`;
 }
@@ -2848,6 +2848,67 @@ async function ikArtikelVeld(input) {
     else melding("Barcode opgeslagen, maar er is nog geen verkoopprijs: vul die in, anders komt het niet in de kassa", true);
     if (wijzig.prijs != null || wijzig.plu != null) ikTekenen();
   } else melding("Opgeslagen");
+}
+
+// ---- Koppelen: artikel zonder Odin-nr samenvoegen met het Odin-artikel (met nr) dat hetzelfde product is.
+// Het artikel zonder nr blijft bestaan (PLU, barcode, voorraad, verkopen, labels) en krijgt de Odin-gegevens.
+function ikNaamWoorden(n) {
+  return new Set(n.toLowerCase().replace(/\(.*?(\)|$)/g, " ").replace(/[^a-z0-9%]+/g, " ").split(" ").filter((w) => w.length > 1 && !["gram", "ml", "st", "bio"].includes(w)));
+}
+function ikKoppelKandidaten(a, zoek) {
+  const odin = ik.artikelen.filter((b) => b.leverancier_id === ik.odinId && b.leverancier_artnr && b.id !== a.id);
+  if (zoek && zoek.trim()) {
+    const w = zoek.toLowerCase().split(/\s+/).filter(Boolean);
+    return odin.filter((b) => w.every((x) => (b.naam + " " + b.leverancier_artnr + " " + (b.ean || "")).toLowerCase().includes(x))).slice(0, 12);
+  }
+  const wa = ikNaamWoorden(a.naam);
+  return odin.map((b) => {
+    const wb = ikNaamWoorden(b.naam);
+    let n = 0; wa.forEach((x) => { if ([...wb].some((y) => y.startsWith(x.slice(0, 5)) || x.startsWith(y.slice(0, 5)))) n++; });
+    return [n / Math.max(1, Math.min(wa.size, wb.size)) + ((ik.voorraad.get(b.id) ?? 0) <= 0 ? 0.05 : 0), b];
+  }).filter((x) => x[0] > 0.3).sort((x, y) => y[0] - x[0]).slice(0, 8).map((x) => x[1]);
+}
+function ikKoppelRij(a) {
+  const k = ikKoppelKandidaten(a, ik.koppelZoek);
+  return `<tr class="ik-koppelrij"><td colspan="8" style="background:var(--graan-50,#faf6ee);padding:8px 10px">
+    <b>Koppel “${esc(a.naam)}” aan het Odin-artikel:</b>
+    <input id="ikKoppelZoek" placeholder="zoek Odin-artikel op naam of nummer" value="${esc(ik.koppelZoek || "")}" autocomplete="off" style="margin:6px 0;width:100%;max-width:360px">
+    <div style="display:flex;flex-direction:column;gap:4px">
+      ${k.length ? k.map((b) => `<button type="button" class="btn stil" style="text-align:left" data-ik="artkoppel-kies" data-b="${b.id}">${esc(b.naam)} · nr ${esc(b.leverancier_artnr)} · advies ${ikEuro(b.adviesprijs)} · voorraad ${ikGetal(ik.voorraad.get(b.id) ?? 0)}</button>`).join("") : `<span class="ik-uitleg">Geen voorstellen, zoek hierboven.</span>`}
+    </div>
+    <button type="button" class="btn stil" data-ik="artkoppel-weg" style="margin-top:6px">Annuleren</button>
+    <p class="ik-uitleg" style="margin:6px 0 0">“${esc(a.naam)}” houdt zijn PLU ${a.plu ?? ""}, barcode, voorraad en verkoopprijs, en krijgt het Odin-nummer, de adviesprijs en de inkoopgegevens. Het andere artikel wordt gedeactiveerd.</p>
+  </td></tr>`;
+}
+async function ikKoppelen(a, b) {
+  const vb = ik.voorraad.get(b.id) ?? 0, va = ik.voorraad.get(a.id) ?? 0;
+  // 1. Odin-artikel uitzetten (vrijmaken van Odin-nr en barcode)
+  let r = await sb.from("artikelen").update({ actief: false, notitie: `Gekoppeld aan ${a.naam} (PLU ${a.plu ?? "-"}) op ${new Date().toLocaleDateString("nl-NL")}` }).eq("id", b.id);
+  if (r.error) { melding("Koppelen lukte niet: " + r.error.message, true); return; }
+  // 2. Gegevens overnemen
+  const wijzig = { leverancier_artnr: b.leverancier_artnr, adviesprijs: b.adviesprijs, inkoopprijs: b.inkoopprijs, besteleenheid: b.besteleenheid, naam: b.naam };
+  if (!a.ean && b.ean) wijzig.ean = b.ean;
+  if (!a.inhoud_tekst && b.inhoud_tekst) wijzig.inhoud_tekst = b.inhoud_tekst;
+  if (!a.netto_gram && b.netto_gram) wijzig.netto_gram = b.netto_gram;
+  if (a.prijs == null && b.prijs != null) wijzig.prijs = b.prijs;
+  if (a.plu == null && b.plu != null) wijzig.plu = b.plu;
+  Object.keys(wijzig).forEach((k) => wijzig[k] == null && delete wijzig[k]);
+  r = await sb.from("artikelen").update(wijzig).eq("id", a.id);
+  if (r.error) {
+    await sb.from("artikelen").update({ actief: true }).eq("id", b.id);
+    melding("Koppelen lukte niet: " + r.error.message, true); return;
+  }
+  // 3. Eventuele voorraad van het Odin-artikel meenemen
+  if (Math.abs(vb) > 0.0005) {
+    await sb.rpc("voorraad_telling_boeken", { p: { regels: [{ artikel_id: a.id, geteld: va + vb }, { artikel_id: b.id, geteld: 0 }], notitie: "Samengevoegd bij koppelen" } });
+    ik.voorraad.set(a.id, va + vb); ik.voorraad.set(b.id, 0);
+  }
+  Object.assign(a, wijzig);
+  ik.artikelen = ik.artikelen.filter((x) => x.id !== b.id);
+  ik.inactief = (ik.inactief || []).concat({ ...b, actief: false });
+  ik.koppelId = null; ik.koppelZoek = "";
+  melding(`Gekoppeld: ${a.naam} (PLU ${a.plu ?? "-"}, Odin-nr ${a.leverancier_artnr})`);
+  ikArtikelenTekenen();
 }
 
 // Actief aan/uit. Gedeactiveerd = niet meer in de kassa en niet bij Tellen; terugzetten kan via filter Gedeactiveerd.
@@ -2966,6 +3027,12 @@ $("inkoop").addEventListener("click", async (e) => {
   if (actie === "tel-opslaan") await ikTellingOpslaan();
   if (actie === "artfilter") { ik.artFilter = b.dataset.f; ikArtikelenTekenen(); }
   if (actie === "bulkuit") { await ikBulkDeactiveren(); }
+  if (actie === "artkoppel") { ik.koppelId = b.closest("tr").dataset.id; ik.koppelZoek = ""; ikArtikelenTekenen(); }
+  if (actie === "artkoppel-weg") { ik.koppelId = null; ikArtikelenTekenen(); }
+  if (actie === "artkoppel-kies") {
+    const a = ikArtikel(ik.koppelId), bb = ikArtikel(b.dataset.b);
+    if (a && bb && confirm(`“${a.naam}” koppelen aan Odin-artikel “${bb.naam}” (nr ${bb.leverancier_artnr})?`)) { b.disabled = true; await ikKoppelen(a, bb); }
+  }
 });
 
 $("inkoop").addEventListener("keydown", (e) => {
@@ -3035,6 +3102,15 @@ $("inkoop").addEventListener("input", (e) => {
     const pos = t.selectionStart;
     ikTellenTekenen();
     const z = $("ikTelZoek"); z.focus(); z.setSelectionRange(pos, pos);
+  }
+  if (t.id === "ikKoppelZoek") {
+    ik.koppelZoek = t.value;
+    clearTimeout(ik.koppelTimer);
+    ik.koppelTimer = setTimeout(() => {
+      const pos = t.selectionStart; ikArtikelenTekenen();
+      const z = $("ikKoppelZoek"); if (z) { z.focus(); z.setSelectionRange(pos, pos); }
+    }, 250);
+    return;
   }
   if (t.id === "ikArtZoek") {
     ik.zoek = t.value;

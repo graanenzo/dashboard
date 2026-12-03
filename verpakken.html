@@ -571,7 +571,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-03 15:30";
+const VERSIE = "2026-12-03 15:35";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -2865,16 +2865,21 @@ function ikKoppelKandidaten(a, zoek) {
   return odin.map((b) => {
     const wb = ikNaamWoorden(b.naam);
     let n = 0; wa.forEach((x) => { if ([...wb].some((y) => y.startsWith(x.slice(0, 5)) || x.startsWith(y.slice(0, 5)))) n++; });
-    return [n / Math.max(1, Math.min(wa.size, wb.size)) + ((ik.voorraad.get(b.id) ?? 0) <= 0 ? 0.05 : 0), b];
-  }).filter((x) => x[0] > 0.3).sort((x, y) => y[0] - x[0]).slice(0, 8).map((x) => x[1]);
+    const naam = n / Math.max(1, Math.min(wa.size, wb.size));
+    // Zelfde prijs telt flink mee: verkoopprijs van dit artikel tegen de adviesprijs (of prijs) van het Odin-artikel.
+    const pb = b.adviesprijs ?? b.prijs, verschil = a.prijs != null && pb != null ? Math.abs(Number(a.prijs) - Number(pb)) : null;
+    const prijs = verschil == null ? 0 : verschil < 0.01 ? 0.5 : verschil <= Number(pb) * 0.1 ? 0.2 : 0;
+    const score = naam + prijs + ((ik.voorraad.get(b.id) ?? 0) <= 0 ? 0.05 : 0);
+    return [(naam > 0.3 || (naam > 0 && prijs >= 0.5)) ? score : 0, b];
+  }).filter((x) => x[0] > 0).sort((x, y) => y[0] - x[0]).slice(0, 8).map((x) => x[1]);
 }
 function ikKoppelRij(a) {
   const k = ikKoppelKandidaten(a, ik.koppelZoek);
   return `<tr class="ik-koppelrij"><td colspan="8" style="background:var(--graan-50,#faf6ee);padding:8px 10px">
-    <b>Koppel “${esc(a.naam)}” aan het Odin-artikel:</b>
+    <b>Koppel “${esc(a.naam)}” (${ikEuro(a.prijs)}) aan het Odin-artikel:</b>
     <input id="ikKoppelZoek" placeholder="zoek Odin-artikel op naam of nummer" value="${esc(ik.koppelZoek || "")}" autocomplete="off" style="margin:6px 0;width:100%;max-width:360px">
     <div style="display:flex;flex-direction:column;gap:4px">
-      ${k.length ? k.map((b) => `<button type="button" class="btn stil" style="text-align:left" data-ik="artkoppel-kies" data-b="${b.id}">${esc(b.naam)} · nr ${esc(b.leverancier_artnr)} · advies ${ikEuro(b.adviesprijs)} · voorraad ${ikGetal(ik.voorraad.get(b.id) ?? 0)}</button>`).join("") : `<span class="ik-uitleg">Geen voorstellen, zoek hierboven.</span>`}
+      ${k.length ? k.map((b) => `<button type="button" class="btn stil" style="text-align:left" data-ik="artkoppel-kies" data-b="${b.id}">${esc(b.naam)} · nr ${esc(b.leverancier_artnr)} · advies ${ikEuro(b.adviesprijs)}${a.prijs != null && (b.adviesprijs ?? b.prijs) != null && Math.abs(Number(a.prijs) - Number(b.adviesprijs ?? b.prijs)) < 0.01 ? " <b style=\"color:#2e7d32\">✓ zelfde prijs</b>" : ""} · voorraad ${ikGetal(ik.voorraad.get(b.id) ?? 0)}</button>`).join("") : `<span class="ik-uitleg">Geen voorstellen, zoek hierboven.</span>`}
     </div>
     <button type="button" class="btn stil" data-ik="artkoppel-weg" style="margin-top:6px">Annuleren</button>
     <p class="ik-uitleg" style="margin:6px 0 0">“${esc(a.naam)}” houdt zijn PLU ${a.plu ?? ""}, barcode, voorraad en verkoopprijs, en krijgt het Odin-nummer, de adviesprijs en de inkoopgegevens. Het andere artikel wordt gedeactiveerd.</p>

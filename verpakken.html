@@ -2019,7 +2019,7 @@ async function ikLaden() {
   const lev = await sb.from("leveranciers").select("id").eq("naam", "Odin").maybeSingle();
   try {
     [art, vr] = await Promise.all([
-      sbAlles(() => sb.from("artikelen").select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad").eq("actief", true).order("naam").order("id")),
+      sbAlles(() => sb.from("artikelen").select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad, statiegeld").eq("actief", true).order("naam").order("id")),
       sbAlles(() => sb.from("v_voorraad").select("artikel_id, voorraad").order("artikel_id")),
     ]);
   } catch (e) { melding("Artikelen laden lukte niet: " + (e.message || e), true); return; }
@@ -2029,7 +2029,7 @@ async function ikLaden() {
   ik.inactief = [];
   if (ik.odinId) {
     try {
-      ik.inactief = (await sbAlles(() => sb.from("artikelen").select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad").eq("actief", false).eq("leverancier_id", ik.odinId).order("naam").order("id")))
+      ik.inactief = (await sbAlles(() => sb.from("artikelen").select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad, statiegeld").eq("actief", false).eq("leverancier_id", ik.odinId).order("naam").order("id")))
         .map((a) => ({ ...a, actief: false }));
     } catch (e) { /* alleen nodig voor het filter Gedeactiveerd */ }
   }
@@ -2777,7 +2777,7 @@ function ikArtikelenTekenen() {
     </div>
     <p class="ik-uitleg" style="margin-bottom:10px">Voorraad aanpassen (breuk, over de datum, recount): typ de nieuwe stand in de kolom Voorraad en druk op Enter. Klik in een naam of barcode om die te wijzigen; scannen in het barcodeveld kan ook. Barcodes worden ook gekoppeld als je ze bij een levering of telling scant.</p>
     <div class="ik-tabelwrap"><table class="ik-tabel">
-      <thead><tr><th title="Actief: staat in de kassa en bij Tellen">Actief</th><th>Naam</th><th>Odin-nr</th><th>Barcode</th><th class="n">Per doos</th><th class="n">Inkoop</th><th class="n">Prijs</th><th class="n">Voorraad</th></tr></thead>
+      <thead><tr><th title="Actief: staat in de kassa en bij Tellen">Actief</th><th>Naam</th><th>Odin-nr</th><th>Barcode</th><th class="n">Per doos</th><th class="n">Inkoop</th><th class="n">Prijs</th><th title="€ 0,25 statiegeld bovenop de prijs">Statiegeld</th><th class="n">Voorraad</th></tr></thead>
       <tbody>${lijst.slice(0, 1000).map((a) => `
         <tr data-id="${a.id}"${a.actief === false ? ' style="opacity:.6"' : ""}>
           <td class="n"><input type="checkbox" data-ik-actief="1" ${a.actief === false ? "" : "checked"} aria-label="Actief"></td>
@@ -2787,6 +2787,7 @@ function ikArtikelenTekenen() {
           <td class="n">${a.besteleenheid != null ? ikGetal(a.besteleenheid) + (a.soort === "grondstof" ? " kg" : "") : ""}</td>
           <td class="n">${ikEuro(a.inkoopprijs)}</td>
           <td class="n"><input class="ik-vr${ikPrijsAfwijkend(a) ? " afwijkt" : ""}" value="${a.prijs != null ? String(a.prijs).replace(".", ",") : ""}" placeholder="${a.adviesprijs != null ? String(a.adviesprijs).replace(".", ",") : "–"}" data-ik-veld="prijs" inputmode="decimal" aria-label="Verkoopprijs" title="${ikPrijsAfwijkend(a) ? "Wijkt af van de adviesprijs " + ikEuro(a.adviesprijs) + ". " : ""}${a.plu != null ? "PLU " + a.plu : "Nog niet in de kassa: vul een verkoopprijs in"}">${ikPrijsAfwijkend(a) ? `<div class="ik-advies">advies ${ikEuro(a.adviesprijs)}</div>` : ""}</td>
+          <td class="n"><input type="checkbox" data-ik-statiegeld="1" ${Number(a.statiegeld) > 0 ? "checked" : ""} aria-label="Statiegeld € 0,25"></td>
           <td class="n">${a.eigen_voorraad ? `<input class="ik-vr" value="${ikGetal(ik.voorraad.get(a.id) ?? 0)}" data-ik-voorraad="1" inputmode="decimal" aria-label="Voorraad">` : ikGetal(ik.voorraad.get(a.id) ?? 0)}${a.soort === "grondstof" ? " kg" : ""}</td>
         </tr>${ik.koppelId === a.id ? ikKoppelRij(a) : ""}`).join("")}</tbody>
     </table></div>
@@ -2839,6 +2840,16 @@ async function ikPrijsOpslaan(input, a, waarde) {
   input.value = String(prijs).replace(".", ",");
   input.title = "PLU " + a.plu;
   melding(wijzig.plu ? `${a.naam}: € ${input.value}, PLU ${a.plu} (staat binnen 10 minuten in de kassa)` : `${a.naam}: verkoopprijs € ${input.value}`);
+}
+
+// Vinkje statiegeld: € 0,25 bovenop de prijs, de kassa rekent het zelf.
+async function ikStatiegeld(vink) {
+  const a = ikArtikel(vink.closest("tr").dataset.id);
+  const statiegeld = vink.checked ? 0.25 : 0;
+  const { error } = await sb.from("artikelen").update({ statiegeld }).eq("id", a.id);
+  if (error) { melding("Opslaan lukte niet: " + error.message, true); vink.checked = !vink.checked; return; }
+  a.statiegeld = statiegeld;
+  melding(`${a.naam}: statiegeld ${statiegeld ? "aan" : "uit"}; de kassa's nemen het binnen 10 minuten over`);
 }
 
 async function ikArtikelVeld(input) {
@@ -2900,7 +2911,7 @@ function ikKoppelKandidaten(a, zoek) {
 }
 function ikKoppelRij(a) {
   const k = ikKoppelKandidaten(a, ik.koppelZoek);
-  return `<tr class="ik-koppelrij"><td colspan="8" style="background:var(--graan-50,#faf6ee);padding:8px 10px">
+  return `<tr class="ik-koppelrij"><td colspan="9" style="background:var(--graan-50,#faf6ee);padding:8px 10px">
     <b>Koppel “${esc(a.naam)}” (${ikEuro(a.prijs)}) aan het Odin-artikel:</b>
     <input id="ikKoppelZoek" placeholder="zoek Odin-artikel op naam of nummer" value="${esc(ik.koppelZoek || "")}" autocomplete="off" style="margin:6px 0;width:100%;max-width:360px">
     <div style="display:flex;flex-direction:column;gap:4px">
@@ -2962,7 +2973,7 @@ async function ikNieuwOdinArtikel() {
   const { data, error } = await sb.from("artikelen").insert({
     soort: "handelsartikel", naam, ean, prijs, plu, btw: 9, eigen_voorraad: true,
     leverancier_id: ik.odinId, leverancier_artnr: nr, notitie: "Met de hand toegevoegd bij Odin-artikelen",
-  }).select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad").single();
+  }).select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad, statiegeld").single();
   if (error) { melding(/ean_uniek|duplicate/.test(error.message) ? "Deze barcode of dit Odin-nummer bestaat al" : "Opslaan lukte niet: " + error.message, true); return; }
   ik.artikelen.push(data);
   ik.artikelen.sort((x, y) => x.naam.localeCompare(y.naam));
@@ -3198,6 +3209,7 @@ $("inkoop").addEventListener("change", (e) => {
   if (t.dataset.ikTel != null) ikLeveringTekenen();
   if (t.dataset.ikVeld) ikArtikelVeld(t);
   if (t.dataset.ikVoorraad) ikVoorraadAanpassen(t);
+  if (t.dataset.ikStatiegeld) ikStatiegeld(t);
   if (t.dataset.ikActief) {
     const a = ikArtikel(t.closest("tr").dataset.id);
     t.disabled = true;
@@ -3301,7 +3313,7 @@ async function arLaden() {
     const lev = await sb.from("leveranciers").select("id, naam").eq("actief", true).order("naam");
     ar.leveranciers = lev.data || [];
     const [lijst, vr, vk, eerste] = await Promise.all([
-      sbAlles(() => sb.from("artikelen").select("id, soort, naam, plu, ean, prijs, btw, actief, uit_kassa, label_verpakking_id, leverancier_id, inhoud_tekst, notitie, aangemaakt_op").order("plu", { nullsFirst: false }).order("naam").order("id")),
+      sbAlles(() => sb.from("artikelen").select("id, soort, naam, plu, ean, prijs, btw, actief, uit_kassa, label_verpakking_id, leverancier_id, inhoud_tekst, notitie, aangemaakt_op, statiegeld").order("plu", { nullsFirst: false }).order("naam").order("id")),
       sbAlles(() => sb.from("v_voorraad").select("artikel_id, voorraad").order("artikel_id")),
       sbAlles(() => sb.from("v_artikel_verkoop").select("artikel_id, laatst_verkocht, aantal_90d, omzet_90d, bonnen").order("artikel_id")),
       sb.from("verkopen").select("tijd").order("tijd").limit(1).maybeSingle(),
@@ -3396,7 +3408,7 @@ function arTekenen() {
     <div class="ik-tabelwrap"><table class="ik-tabel ar-tabel">
       <thead><tr>
         <th><input type="checkbox" data-ar="alles" aria-label="Alles kiezen"></th>
-        <th>PLU</th><th>Naam</th><th>Barcode</th><th class="n">Prijs</th><th>Btw</th><th>Soort</th><th>Leverancier</th>
+        <th>PLU</th><th>Naam</th><th>Barcode</th><th class="n">Prijs</th><th>Btw</th><th title="€ 0,25 statiegeld bovenop de prijs">Statiegeld</th><th>Soort</th><th>Leverancier</th>
         <th class="n">Voorraad</th><th class="n">Laatst verkocht</th><th class="n">3 mnd</th><th></th>
       </tr></thead>
       <tbody>${lijst.slice(0, 300).map(arRij).join("")}</tbody>
@@ -3430,6 +3442,7 @@ function arRij(a) {
       <td>${sticker ? (a.ean ? `<span class="mono">${esc(a.ean)}</span>` : arWinkelcode(a) ? `<span class="mono stil" title="Winkelcode op het label: PLU en prijs">${arWinkelcode(a)}</span>` : "") : `<input class="ean" value="${esc(a.ean || "")}" data-ar-veld="ean" inputmode="numeric" placeholder="${arWinkelcode(a) || "scan…"}" ${arWinkelcode(a) ? 'title="Winkelcode uit PLU en prijs; de kassa en labelapp maken deze automatisch. Scan alleen als er een fabriekscode op zit."' : ""} aria-label="Barcode">`}</td>
       <td class="n">${sticker ? ikEuro(a.prijs) : `<input class="ar-prijs" value="${a.prijs != null ? String(a.prijs).replace(".", ",") : ""}" data-ar-veld="prijs" inputmode="decimal" aria-label="Prijs">`}${kg ? "/kg" : ""}</td>
       <td><select data-ar-veld="btw" aria-label="Btw">${[0, 9, 21].map((b) => `<option value="${b}" ${Number(a.btw) === b ? "selected" : ""}>${b}%</option>`).join("")}</select></td>
+      <td class="n"><input type="checkbox" data-ar-veld="statiegeld" ${Number(a.statiegeld) > 0 ? "checked" : ""} aria-label="Statiegeld € 0,25"></td>
       <td>${sticker ? arSoortNaam(a) : `<select data-ar-veld="soort" aria-label="Soort">${Object.entries(AR_SOORT).map(([k, t]) => `<option value="${k}" ${a.soort === k ? "selected" : ""}>${k === "grondstof" && arLos(a) ? "Los per kg" : t}</option>`).join("")}</select>`}</td>
       <td><select data-ar-veld="leverancier_id" aria-label="Leverancier">${arLevOpties(a.leverancier_id)}</select></td>
       <td class="n">${vr == null ? "–" : ikGetal(vr) + (kg ? " kg" : "")}</td>
@@ -3505,6 +3518,11 @@ async function arVeld(el) {
     w = Math.round(n * 100) / 100;
   }
   if (veld === "btw") w = Number(w);
+  if (veld === "statiegeld") w = el.checked ? 0.25 : 0;
+  if (veld === "statiegeld") {
+    if (await arBewaar(id, veld, w)) melding(`${a.naam}: statiegeld ${w ? "aan" : "uit"}; de kassa's nemen het binnen 10 minuten over`);
+    return;
+  }
   if (veld === "leverancier_id") {
     if (w === "__nieuw") { w = await arNieuweLeverancier(); if (!w) { el.value = a.leverancier_id || ""; return; } arTekenen(); }
     w = w || null;
@@ -3535,7 +3553,7 @@ async function arNieuw(e) {
   const { data, error } = await sb.from("artikelen").insert({
     soort: $("arNSoort").value, naam, prijs: Math.round(prijs * 100) / 100, ean, btw: Number($("arNBtw").value), plu,
     leverancier_id: $("arNLev").value && $("arNLev").value !== "__nieuw" ? $("arNLev").value : null,
-  }).select("id, soort, naam, plu, ean, prijs, btw, actief, uit_kassa, label_verpakking_id, leverancier_id, inhoud_tekst, notitie, aangemaakt_op").single();
+  }).select("id, soort, naam, plu, ean, prijs, btw, actief, uit_kassa, label_verpakking_id, leverancier_id, inhoud_tekst, notitie, aangemaakt_op, statiegeld").single();
   if (error) { melding(/ean_uniek|duplicate/.test(error.message) ? "Deze barcode hoort al bij een ander artikel" : "Toevoegen lukte niet: " + error.message, true); return; }
   ar.lijst.unshift(data);
   ar.nieuw = false;

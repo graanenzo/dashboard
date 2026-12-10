@@ -441,12 +441,24 @@ ul.ik-regels { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px;
 .vk-filtertag { display: inline-block; background: var(--graan-soft); border-radius: 999px; padding: 1px 8px; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
 .vk-dagen-kaart { background: var(--paper); border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
 .vk-dagen-kop { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 8px; }
+.vk-grafiek { display: flex; gap: 8px; margin-top: 4px; }
+.vk-yas { position: relative; width: 54px; flex: none; height: 140px; }
+.vk-yas span { position: absolute; right: 0; transform: translateY(50%); font-size: 0.72rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.vk-plot { position: relative; flex: 1; height: 140px; }
+.vk-grid { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line); }
+.vk-grid.nul { border-top-style: solid; }
+.vk-gemlijn { position: absolute; left: 0; right: 0; border-top: 1.5px dashed var(--ink); opacity: 0.55; z-index: 2; pointer-events: none; }
+.vk-gemlijn span { position: absolute; right: 2px; top: -16px; font-size: 0.7rem; color: var(--ink); }
+.vk-plot .vk-dagen { position: absolute; inset: 0; height: auto; z-index: 1; }
+.vk-xas { display: flex; gap: 3px; margin-left: 62px; }
+.vk-xas .vk-dag-lbl { flex: 1; min-width: 3px; }
 .vk-dagen { display: flex; align-items: stretch; gap: 3px; height: 110px; }
-.vk-dag { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; min-width: 3px; }
+.vk-dag { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; min-width: 3px; height: 100%; }
 .vk-dag-staaf { display: flex; flex-direction: column; border-radius: 3px 3px 0 0; overflow: hidden; }
 .vk-dag-staaf i { display: block; width: 100%; min-height: 1px; }
 .vk-dag:hover .vk-dag-staaf { opacity: 0.7; }
-.vk-dag-lbl { font-size: 0.68rem; color: var(--muted); text-align: center; margin-top: 3px; white-space: nowrap; overflow: hidden; }
+.vk-dag-lbl { font-size: 0.68rem; color: var(--muted); text-align: center; margin-top: 3px; white-space: nowrap; overflow: hidden; line-height: 1.25; }
+.vk-dag-lbl b { display: block; color: var(--ink); font-weight: 700; }
 .vk-k-winkel { background: var(--graan); }
 .vk-k-web { background: #8a6a2a; }
 .vk-legenda { display: flex; gap: 14px; margin-bottom: 6px; }
@@ -611,7 +623,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 15:55";
+const VERSIE = "2026-12-10 16:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3490,10 +3502,16 @@ function vkFilterBalk() {
 // Omzet per dag als staafjes: winkel (kassa) en webshop apart gestapeld.
 // Gemiddelden alleen over dagen waarop de winkel verkocht heeft, anders trekken
 // gesloten dagen (zo/ma, alleen webshop) en de dagen voor de kassa het omlaag.
+const vkKortEuro = (v) => "€ " + Math.round(v).toLocaleString("nl-NL");
 function vkDagenHtml() {
   if (vk.dagen.length < 2) return "";
   const d = vk.dagen.map((x) => ({ dag: x.dag, web: Number(x.omzet_web), winkel: Number(x.omzet) - Number(x.omzet_web), totaal: Number(x.omzet), bonnen: Number(x.bonnen) }));
   const max = Math.max(...d.map((x) => x.totaal), 1);
+  // Mooie stapgrootte voor de as (1, 2, 2,5 of 5 × 10^n), ongeveer 4 lijnen.
+  const ruw = max / 4, macht = 10 ** Math.floor(Math.log10(ruw));
+  const stap = [1, 2, 2.5, 5, 10].map((f) => f * macht).find((x) => x >= ruw);
+  const top = Math.ceil(max / stap) * stap;
+  const ticks = Array.from({ length: Math.round(top / stap) + 1 }, (_, i) => i * stap);
   const metWinkel = vk.kanaal !== "web";
   const vandaag = vkIso(new Date());
   const telDagen = (metWinkel ? d.filter((x) => x.winkel > 0) : d).filter((x) => x.dag !== vandaag || d.length === 1); // vandaag is nog niet af
@@ -3503,21 +3521,28 @@ function vkDagenHtml() {
   const perKlant = som(telDagen, "bonnen") ? som(telDagen, "totaal") / som(telDagen, "bonnen") : 0;
   const besteDag = d.reduce((b, x) => (x.totaal > b.totaal ? x : b));
   const wd = (s) => new Date(s + "T12:00").toLocaleDateString("nl-NL", { weekday: "short", day: "numeric", month: "short" });
-  const kort = (s) => new Date(s + "T12:00").toLocaleDateString("nl-NL", { day: "numeric", month: "numeric" });
+  const kort = (s) => { const t = new Date(s + "T12:00"); return `<b>${t.toLocaleDateString("nl-NL", { weekday: "short" })}</b> ${t.toLocaleDateString("nl-NL", { day: "numeric", month: "numeric" })}`; };
   const toonLabels = d.length <= 31;
   return `
     <div class="vk-dagen-kaart">
       <div class="vk-dagen-kop"><b>Omzet per dag (incl. btw)</b>
         <span class="ik-uitleg">${metWinkel ? `gemiddeld ${ikEuro(gem)} per winkeldag (${telDagen.length} ${telDagen.length === 1 ? "dag" : "dagen"} met kassaverkoop${d.some((x) => x.dag === vandaag) && d.length > 1 ? ", vandaag nog niet meegeteld" : ""})` : `gemiddeld ${ikEuro(gem)} per dag`} · gemiddeld ${Math.round(klantenGem)} klanten per dag, ${ikEuro(perKlant)} per klant · beste dag ${wd(besteDag.dag)} (${ikEuro(besteDag.totaal)})${vkFilterActief() ? " · alle producten, filters tellen hier niet mee" : ""}</span></div>
       ${vk.kanaal === "alles" ? `<div class="vk-legenda ik-uitleg"><span><i class="vk-k-winkel"></i>Winkel (kassa)</span><span><i class="vk-k-web"></i>Webshop</span></div>` : ""}
-      <div class="vk-dagen" role="img" aria-label="Omzet per dag">
-        ${d.map((x) => `<div class="vk-dag" title="${wd(x.dag)}: ${ikEuro(x.totaal)} · ${x.bonnen} klanten${metWinkel && vk.kanaal === "alles" ? ` (winkel ${ikEuro(x.winkel)}, webshop ${ikEuro(x.web)})` : ""}">
-          <div class="vk-dag-staaf" style="height:${Math.max(2, Math.round(x.totaal / max * 100))}%">
-            ${x.web ? `<i class="vk-k-web" style="flex:${x.web}"></i>` : ""}${x.winkel ? `<i class="vk-k-winkel" style="flex:${x.winkel}"></i>` : ""}
+      <div class="vk-grafiek">
+        <div class="vk-yas ik-uitleg">${ticks.map((v) => `<span style="bottom:${v / top * 100}%">${vkKortEuro(v)}</span>`).join("")}</div>
+        <div class="vk-plot">
+          ${ticks.map((v) => `<div class="vk-grid${v ? "" : " nul"}" style="bottom:${v / top * 100}%"></div>`).join("")}
+          ${gem ? `<div class="vk-gemlijn" style="bottom:${gem / top * 100}%" title="Gemiddeld ${ikEuro(gem)} per winkeldag"><span>gem.</span></div>` : ""}
+          <div class="vk-dagen" role="img" aria-label="Omzet per dag">
+            ${d.map((x) => `<div class="vk-dag" title="${wd(x.dag)}: ${ikEuro(x.totaal)} · ${x.bonnen} klanten${metWinkel && vk.kanaal === "alles" ? ` (winkel ${ikEuro(x.winkel)}, webshop ${ikEuro(x.web)})` : ""}">
+              <div class="vk-dag-staaf" style="height:${Math.max(1, x.totaal / top * 100)}%">
+                ${x.web ? `<i class="vk-k-web" style="flex:${x.web}"></i>` : ""}${x.winkel ? `<i class="vk-k-winkel" style="flex:${x.winkel}"></i>` : ""}
+              </div>
+            </div>`).join("")}
           </div>
-          ${toonLabels ? `<span class="vk-dag-lbl">${kort(x.dag)}</span>` : ""}
-        </div>`).join("")}
+        </div>
       </div>
+      ${toonLabels ? `<div class="vk-xas">${d.map((x) => `<span class="vk-dag-lbl">${kort(x.dag)}</span>`).join("")}</div>` : ""}
       ${toonLabels ? "" : `<div class="vk-dagen-as ik-uitleg"><span>${wd(d[0].dag)}</span><span>${wd(d[d.length - 1].dag)}</span></div>`}
     </div>`;
 }

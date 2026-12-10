@@ -571,7 +571,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 09:55";
+const VERSIE = "2026-12-10 10:20";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3288,10 +3288,12 @@ const ar = {
   sinds: null, // eerste verkoop in de database: tot wanneer de cijfers terug gaan
   leveranciers: [],
   leverancier: "",
+  stickers: [], // eenmalig verkochte eigen stickers met een PLU die niet in de label-app stond
 };
 const AR_FILTERS = [
   { id: "alle", label: "Alle" },
   { id: "uitkassa", label: "Nieuw uit kassa" },
+  { id: "stickers", label: "Onbekende stickers" },
   { id: "niet90", label: "Niet verkocht 3 mnd" },
   { id: "dubbel", label: "Mogelijk dubbel" },
   { id: "geenprijs", label: "Geen of € 0 prijs" },
@@ -3322,6 +3324,8 @@ async function arLaden() {
     ar.voorraad = new Map(vr.map((v) => [v.artikel_id, Number(v.voorraad)]));
     ar.verkoop = new Map(vk.map((v) => [v.artikel_id, v]));
     ar.sinds = eerste.data ? new Date(eerste.data.tijd) : null;
+    const st = await sb.from("v_onbekende_stickers").select("plu, aantal, eerst, laatst, prijzen, hoort_nu_bij").order("laatst", { ascending: false });
+    ar.stickers = st.error ? [] : st.data || [];
     ar.geladen = true;
   } catch (e) {
     melding("Artikelen laden lukte niet: " + (e.message || e), true);
@@ -3397,12 +3401,13 @@ function arTekenen() {
       <button type="button" class="btn ok" data-ar="nieuw">+ Nieuw artikel</button>
     </div>
     <nav class="tabs sm-tabs" style="padding-top:0">
-      ${AR_FILTERS.map((f) => `<button type="button" data-ar="filter" data-f="${f.id}" aria-pressed="${ar.filter === f.id}">${f.label}</button>`).join("")}
+      ${AR_FILTERS.map((f) => `<button type="button" data-ar="filter" data-f="${f.id}" aria-pressed="${ar.filter === f.id}">${f.label}${f.id === "stickers" && ar.stickers.length ? ` (${ar.stickers.length})` : ""}</button>`).join("")}
     </nav>
     ${filterUitleg}
     ${ar.nieuw ? arNieuwHtml() : ""}
+    ${ar.filter === "stickers" ? arStickersHtml() : `
     <div class="ik-voet" style="position:static;border:0;padding:4px 0 10px">
-      <span class="ik-uitleg">${lijst.length} artikel${lijst.length === 1 ? "" : "en"}${lijst.length > 300 ? " (eerste 300 getoond, zoek om te verfijnen)" : ""}</span>
+      <span class="ik-uitleg">${lijst.length} artikel${lijst.length === 1 ? "" : "en"}</span>
       <span class="ruimte"></span>
       ${aantalGekozen ? `<button type="button" class="btn ${ar.inactief ? "ok" : "stil"}" data-ar="bulk">${ar.inactief ? "Weer aanzetten" : "Uitzetten"} (${aantalGekozen})</button>` : ""}
     </div>
@@ -3412,7 +3417,26 @@ function arTekenen() {
         <th>PLU</th><th>Naam</th><th>Barcode</th><th class="n">Prijs</th><th>Btw</th><th title="€ 0,25 statiegeld bovenop de prijs">Statiegeld</th><th>Soort</th><th>Leverancier</th>
         <th class="n">Voorraad</th><th class="n">Laatst verkocht</th><th class="n">3 mnd</th><th></th>
       </tr></thead>
-      <tbody>${lijst.slice(0, 300).map(arRij).join("")}</tbody>
+      <tbody>${lijst.map(arRij).join("")}</tbody>
+    </table></div>`}`;
+}
+
+// Onbekende stickers: in de kassa eenmalig verkocht omdat de PLU uit de barcode niet
+// in de label-app stond. Zet de PLU goed in de label-app en klik dan Klaar.
+function arStickersHtml() {
+  const uitleg = `<p class="ik-uitleg" style="margin:0 0 10px">Eigen stickers die de kassa niet herkende en die eenmalig zijn verkocht voor de stickerprijs. Zet de PLU goed in de label-app (of plak een nieuwe sticker) en klik dan <b>Klaar</b>. Komt dezelfde PLU daarna weer voorbij, dan verschijnt hij opnieuw.</p>`;
+  if (!ar.stickers.length) return uitleg + `<div class="leeg"><strong>Geen onbekende stickers</strong>Alle gescande eigen stickers stonden in de label-app.</div>`;
+  return uitleg + `<div class="ik-tabelwrap"><table class="ik-tabel ar-tabel">
+      <thead><tr><th>PLU op sticker</th><th>Hoort nu bij</th><th class="n">Stickerprijs</th><th class="n">Aantal</th><th class="n">Eerst</th><th class="n">Laatst</th><th></th></tr></thead>
+      <tbody>${ar.stickers.map((x) => `<tr data-plu="${x.plu}">
+        <td class="n">${x.plu}</td>
+        <td>${x.hoort_nu_bij ? esc(x.hoort_nu_bij) : `<span class="ik-uitleg">bestaat niet</span>`}</td>
+        <td class="n">${(x.prijzen || []).map(ikEuro).join(", ")}</td>
+        <td class="n">${Number(x.aantal)}</td>
+        <td class="n">${arDatum(new Date(x.eerst))}</td>
+        <td class="n">${arDatum(new Date(x.laatst))}</td>
+        <td><button type="button" class="btn ok ar-klein" data-ar="sticker-klaar" title="PLU is rechtgezet in de label-app">Klaar</button></td>
+      </tr>`).join("")}</tbody>
     </table></div>`;
 }
 
@@ -3570,6 +3594,15 @@ $("artikelen").addEventListener("click", async (e) => {
   if (act === "filter") { ar.filter = b.dataset.f; ar.gekozen.clear(); arTekenen(); }
   if (act === "nieuw") { ar.nieuw = !ar.nieuw; arTekenen(); if (ar.nieuw) $("arNNaam").focus(); }
   if (act === "nieuw-weg") { ar.nieuw = false; arTekenen(); }
+  if (act === "sticker-klaar") {
+    const plu = Number(b.closest("tr").dataset.plu);
+    b.disabled = true;
+    const { error } = await sb.from("sticker_klaar").upsert({ plu, klaar_op: new Date().toISOString() });
+    if (error) { b.disabled = false; melding("Opslaan lukte niet: " + error.message, true); return; }
+    ar.stickers = ar.stickers.filter((x) => x.plu !== plu);
+    melding(`Sticker met PLU ${plu} afgehandeld`);
+    arTekenen();
+  }
   if (act === "herladen") {
     b.disabled = true; b.textContent = "Laden…";
     ar.geladen = false;
@@ -3589,7 +3622,7 @@ $("artikelen").addEventListener("click", async (e) => {
 $("artikelen").addEventListener("change", (e) => {
   const t = e.target;
   if (t.dataset.ar === "kies") { const id = t.closest("tr").dataset.id; t.checked ? ar.gekozen.add(id) : ar.gekozen.delete(id); arTekenen(); return; }
-  if (t.dataset.ar === "alles") { const zicht = arGefilterd().slice(0, 300); zicht.forEach((a) => t.checked ? ar.gekozen.add(a.id) : ar.gekozen.delete(a.id)); arTekenen(); return; }
+  if (t.dataset.ar === "alles") { const zicht = arGefilterd(); zicht.forEach((a) => t.checked ? ar.gekozen.add(a.id) : ar.gekozen.delete(a.id)); arTekenen(); return; }
   if (t.id === "arSoort") { ar.soort = t.value; arTekenen(); return; }
   if (t.id === "arLev") { ar.leverancier = t.value; ar.gekozen.clear(); arTekenen(); return; }
   if (t.id === "arNLev" && t.value === "__nieuw") { arNieuweLeverancier().then((id) => { const s = $("arNLev"); if (!s) return; s.innerHTML = arLevOpties(id); }); return; }

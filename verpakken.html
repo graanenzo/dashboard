@@ -3801,7 +3801,7 @@ function wsPrijzenHtml() {
   const gelijk = ws.prijzen.filter((p) => wsZichtbaar(p) && p.web_prijs != null && !wsVerschil(p)).length;
   ws.zichtbaar = lijst;
   return `
-    <p class="ik-uitleg" style="margin:0 0 10px">De kassaprijs is de goede prijs. <b>Nu in webshop</b> is de actuele prijs uit WooCommerce, <b>Moet worden</b> de prijs die je daar invult. Klik <b>Woo</b> om het product in WooCommerce te openen; na het aanpassen klik je <b>Webshop ophalen</b> en verdwijnt het uit de lijst. Klopt de koppeling niet, klik dan <b>Ander artikel</b>. ${gelijk} gekoppelde producten hebben al dezelfde prijs.</p>
+    <p class="ik-uitleg" style="margin:0 0 10px">De kassaprijs is de goede prijs. <b>Nu in webshop</b> is de actuele prijs uit WooCommerce, <b>Moet worden</b> de prijs die je daar invult. Klik <b>Woo</b> om het product in WooCommerce te openen; na het aanpassen klik je <b>Webshop ophalen</b> en verdwijnt het uit de lijst. Klopt de koppeling niet, pas die dan aan bij Koppelingen. ${gelijk} gekoppelde producten hebben al dezelfde prijs.</p>
     <div class="ik-zoek">
       <input id="wsZoek" placeholder="Zoek product" value="${esc(ws.zoek)}" autocomplete="off">
       <nav class="tabs sm-tabs" style="padding:0">
@@ -3829,16 +3829,8 @@ function wsPrijzenHtml() {
           <td class="n" style="color:${v > 0 ? "var(--busy)" : "#c0392b"}">${v > 0 ? "+" : ""}${ikEuro(Math.round((Number(p.web_prijs) - doel) * 100) / 100)}<br><span class="ik-uitleg">${vkPct(v / Number(p.kassa_prijs || 1))} ${v > 0 ? "te duur" : "te goedkoop"}</span></td>
           <td class="n">${p.bestellingen}</td>
           <td class="n">${arDatum(p.laatst)}</td>
-          <td style="white-space:nowrap">${status}${woo}${knoppen}
-            <button type="button" class="btn stil ar-klein" data-ws="wijzig" title="Aan een ander artikel koppelen">Ander artikel</button></td></tr>
-          ${ws.wijzig === p.koppeling_id ? `<tr data-pt="${esc(p.product_tekst)}" data-k="${p.koppeling_id}" data-woo="${p.woo_id || ""}" class="ws-wijzigrij"><td colspan="8">
-            ${vk.artikelen ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <span>Koppel <b>${esc(p.web_naam)}</b> aan</span>
-              <input class="ws-art" list="wsArtLijst" value="" placeholder="Zoek artikel…" style="flex:1;min-width:260px" autofocus>
-              <label>Per stuk <input class="ws-per" type="number" step="0.001" min="0.001" value="${Number(p.aantal_per_stuk)}" style="width:80px"></label>
-              <button type="button" class="btn ok ar-klein" data-ws="opslaan">Opslaan</button>
-              <button type="button" class="btn stil ar-klein" data-ws="wijzig">Annuleren</button></div>` : `<span class="ik-bezig">Artikelen laden…</span>`}
-          </td></tr>` : ""}`;
+          <td style="white-space:nowrap">${status}${woo}${knoppen}</td></tr>
+`;
       }).join("")}</tbody></table></div>` : `<div class="leeg"><strong>Geen prijsverschillen</strong>${ws.akkoordTonen ? "" : "Geaccepteerde verschillen zijn verborgen."}</div>`}`;
 }
 

@@ -593,7 +593,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 13:30";
+const VERSIE = "2026-12-10 13:45";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3649,6 +3649,9 @@ const ws = {
   concepten: false,       // ook concept- en privéproducten uit de webshop tonen
   sync: null,             // { laatst, aantal, fout } van de laatste catalogus-ophaling
   ophalen: false,
+  selP: new Set(),        // geselecteerde prijsverschillen (koppeling_id)
+  selN: new Set(),        // geselecteerde nieuwe producten (artikel_id)
+  nieuwNaam: {},          // aangepaste webshopnamen per artikel_id
   zoek: "",
 };
 const WS_ADMIN = "https://graanenzo.nl/wp-admin/post.php?action=edit&post=";
@@ -3742,14 +3745,28 @@ function wsNieuwHtml() {
   return `
     <p class="ik-uitleg" style="margin:0 0 10px">Actieve producten uit de label-app die nog niet aan een webshopproduct gekoppeld zijn (zakken van 25 kg niet). <b>Toevoegen</b> maakt het product aan in WooCommerce als <b>concept</b>, met de kassaprijs, en koppelt het meteen. Het staat pas online als je het in WooCommerce publiceert (foto, omschrijving en categorie voeg je daar toe). Staat het product al in de webshop, klik dan <b>Koppel</b> bij het voorstel.</p>
     <div class="ik-zoek"><input id="wsZoek" placeholder="Zoek product of PLU" value="${esc(ws.zoek)}" autocomplete="off"></div>
-    ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel"><thead><tr><th>Label-app</th><th class="n">Kassaprijs</th><th>Naam in webshop</th><th></th></tr></thead><tbody>
+    ${(() => { const kan = lijst.filter((a) => Number(a.prijs) > 0); ws.nieuwZichtbaar = kan; const n = kan.filter((a) => ws.selN.has(a.id)).length;
+      return `<div style="margin:0 0 8px"><button type="button" class="btn ok ar-klein" data-ws="nieuw-sel" ${n ? "" : "disabled"}>Geselecteerde (${n}) als concept toevoegen</button></div>`; })()}
+    ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel"><thead><tr><th><input type="checkbox" class="ws-alle" data-s="N" title="Alles selecteren" ${lijst.some((a) => Number(a.prijs) > 0) && lijst.filter((a) => Number(a.prijs) > 0).every((a) => ws.selN.has(a.id)) ? "checked" : ""}></th><th>Label-app</th><th class="n">Kassaprijs</th><th>Naam in webshop</th><th></th></tr></thead><tbody>
       ${lijst.map((a) => { const al = wsBestaatAl(a); return `<tr data-a="${a.id}">
+        <td><input type="checkbox" class="ws-sel" data-s="N" data-id="${a.id}" ${ws.selN.has(a.id) ? "checked" : ""} ${Number(a.prijs) > 0 ? "" : "disabled"}></td>
         <td>${esc(a.naam)}${a.plu != null ? ` <span class="ik-uitleg">${a.plu}</span>` : ""}
           ${al ? `<br><span class="ik-uitleg">Staat misschien al in de webshop: <b>${esc(al.naam)}</b> (${ikEuro(al.webshop_prijs)})</span> <button type="button" class="btn stil ar-klein" data-ws="nieuw-koppel" data-woo="${al.woo_id}">Koppel hieraan</button>` : ""}</td>
         <td class="n">${Number(a.prijs) > 0 ? ikEuro(a.prijs) : `<span class="ik-uitleg">geen prijs</span>`}</td>
-        <td><input class="ws-nieuwnaam" value="${esc(wsWebNaam(a))}" style="width:100%;min-width:240px"></td>
+        <td><input class="ws-nieuwnaam" value="${esc(ws.nieuwNaam[a.id] ?? wsWebNaam(a))}" style="width:100%;min-width:240px"></td>
         <td><button type="button" class="btn ok ar-klein" data-ws="nieuw" ${Number(a.prijs) > 0 ? "" : "disabled title=\"Eerst een prijs geven in de label-app\""}>Toevoegen</button></td></tr>`; }).join("")}
     </tbody></table></div>` : `<div class="leeg"><strong>Alles uit de label-app staat in de webshop</strong></div>`}`;
+}
+async function wsNieuwMaken(a, naam) {
+  const { data } = await sb.auth.getSession();
+  const r = await fetch(SUPABASE_URL + "/functions/v1/woocommerce-product-nieuw", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY, Authorization: "Bearer " + (data.session ? data.session.access_token : "") },
+    body: JSON.stringify({ artikel_id: a.id, naam }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.fout || "code " + r.status);
+  return j;
 }
 const wsZichtbaar = (p) => ws.concepten || p.status === "publish";
 
@@ -3861,11 +3878,11 @@ function wsPrijzenHtml() {
         ${[["alle", "Alle"], ["duurder", "Web duurder"], ["goedkoper", "Web goedkoper"]].map(([id, l]) => `<button type="button" data-ws="richting" data-r="${id}" aria-pressed="${ws.richting === id}">${l}</button>`).join("")}
       </nav>
       ${lijst.length ? `<button type="button" class="btn stil ar-klein" data-ws="kopieer" title="Lijst met nieuwe webshopprijzen kopiëren">Lijst kopiëren</button>` : ""}
-      ${lijst.filter(wsKanSchrijven).length > 1 ? `<button type="button" class="btn ok ar-klein" data-ws="webprijs-alles">Alle ${lijst.filter(wsKanSchrijven).length} in webshop aanpassen</button>` : ""}
+      ${(() => { const n = lijst.filter((x) => wsKanSchrijven(x) && ws.selP.has(x.koppeling_id)).length; return `<button type="button" class="btn ok ar-klein" data-ws="webprijs-alles" ${n ? "" : "disabled"}>Geselecteerde (${n}) in webshop aanpassen</button>`; })()}
     </div>
     ${vk.artikelen && ws.wijzig ? `<datalist id="wsArtLijst">${vk.artikelen.map((a) => `<option value="${esc(vkOptie(a))}">`).join("")}</datalist>` : ""}
     ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
-      <thead><tr><th>Webshop</th><th>Gekoppeld artikel</th><th class="n">Nu in webshop</th><th class="n">Moet worden</th><th class="n">Verschil</th><th class="n">Bestellingen</th><th class="n">Laatst</th><th>Actie</th></tr></thead>
+      <thead><tr><th><input type="checkbox" class="ws-alle" data-s="P" title="Alles selecteren" ${lijst.some(wsKanSchrijven) && lijst.filter(wsKanSchrijven).every((x) => ws.selP.has(x.koppeling_id)) ? "checked" : ""}></th><th>Webshop</th><th>Gekoppeld artikel</th><th class="n">Nu in webshop</th><th class="n">Moet worden</th><th class="n">Verschil</th><th class="n">Bestellingen</th><th class="n">Laatst</th><th>Actie</th></tr></thead>
       <tbody>${lijst.map((p) => {
         const v = wsVerschil(p), doel = wsDoel(p), per = Number(p.aantal_per_stuk) !== 1;
         const gv = wsGewichtVoorstel(p);
@@ -3876,6 +3893,7 @@ function wsPrijzenHtml() {
           : wsKanSchrijven(p) ? `<button type="button" class="btn ok ar-klein" data-ws="webprijs" title="Prijs in WooCommerce aanpassen naar de kassaprijs">Webshop → ${ikEuro(doel)}</button>` : "";
         const woo = p.woo_id ? `<a class="btn ok ar-klein" href="${WS_ADMIN}${p.parent_id || p.woo_id}" target="_blank" rel="noopener" title="Product openen in WooCommerce">Woo ↗</a> ` : "";
         return `<tr data-k="${p.koppeling_id}">
+          <td><input type="checkbox" class="ws-sel" data-s="P" data-id="${p.koppeling_id}" ${ws.selP.has(p.koppeling_id) ? "checked" : ""} ${wsKanSchrijven(p) ? "" : "disabled"}></td>
           <td>${esc(p.web_naam)}${p.status && p.status !== "publish" ? ` <span class="ik-uitleg">(${esc(p.status)})</span>` : ""}${p.los_van_catalogus ? `<br><span class="ik-uitleg">niet gevonden in de webshop; laatst betaalde prijs</span>` : ""}</td>
           <td>${esc(p.artikel)}${p.plu != null ? ` <span class="ik-uitleg">${p.plu}</span>` : ""}${per ? `<br><span class="ik-uitleg">${String(Number(p.aantal_per_stuk)).replace(".", ",")} × ${ikEuro(p.kassa_prijs)}${wsLos(p) ? " /kg" : ""}</span>` : ""}</td>
           <td class="n">${ikEuro(p.web_prijs)}${p.actieprijs != null ? `<br><span class="ik-uitleg">actie, normaal ${ikEuro(p.normale_prijs)}</span>` : ""}</td>
@@ -3961,19 +3979,24 @@ $("webshop").addEventListener("click", async (e) => {
     const naam = tr.querySelector(".ws-nieuwnaam").value.trim();
     if (a && naam && confirm(`“${naam}” als concept aanmaken in de webshop, prijs ${ikEuro(a.prijs)}?\n\nHet staat pas online als je het in WooCommerce publiceert.`)) {
       b.textContent = "Bezig…";
-      const { data } = await sb.auth.getSession();
-      const r = await fetch(SUPABASE_URL + "/functions/v1/woocommerce-product-nieuw", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY, Authorization: "Bearer " + (data.session ? data.session.access_token : "") },
-        body: JSON.stringify({ artikel_id: a.id, naam }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) melding("Toevoegen lukte niet: " + (j.fout || "code " + r.status), true);
-      else {
+      try {
+        const j = await wsNieuwMaken(a, naam);
         melding(`${j.naam} staat als concept in de webshop`);
         window.open(WS_ADMIN + j.woo_id, "_blank", "noopener");
-        vk.geladen = false; await wsLaden(); return;
+        ws.selN.delete(a.id); vk.geladen = false; await wsLaden(); return;
+      } catch (err) { melding("Toevoegen lukte niet: " + (err.message || err), true); }
+    }
+  }
+  if (act === "nieuw-sel") {
+    const lijst = (ws.nieuwZichtbaar || []).filter((a) => ws.selN.has(a.id)).map((a) => ({ a, naam: String(ws.nieuwNaam[a.id] ?? wsWebNaam(a)).trim() })).filter((x) => x.naam);
+    if (lijst.length && confirm(`${lijst.length} producten als concept aanmaken in de webshop, met de kassaprijs?\n\n${lijst.slice(0, 15).map((x) => `${x.naam}: ${ikEuro(x.a.prijs)}`).join("\n")}${lijst.length > 15 ? `\n… en ${lijst.length - 15} meer` : ""}\n\nZe staan pas online als je ze in WooCommerce publiceert.`)) {
+      let ok = 0; const mis = [];
+      for (const x of lijst) {
+        b.textContent = `Bezig… ${ok + mis.length + 1}/${lijst.length}`;
+        try { await wsNieuwMaken(x.a, x.naam); ok++; ws.selN.delete(x.a.id); } catch (err) { mis.push(`${x.naam} (${err.message || err})`); }
       }
+      melding(`${ok} producten als concept in de webshop gezet${mis.length ? `; niet gelukt: ${mis.join(", ")}` : ""}`, mis.length > 0);
+      vk.geladen = false; await wsLaden(); return;
     }
   }
   if (act === "nieuw-koppel" && tr) {
@@ -3993,13 +4016,14 @@ $("webshop").addEventListener("click", async (e) => {
     }
   }
   if (act === "webprijs-alles") {
-    const lijst = (ws.zichtbaar || []).filter(wsKanSchrijven);
-    if (confirm(`De prijs van ${lijst.length} producten in de webshop gelijkzetten aan de kassaprijs?\n\n${lijst.slice(0, 15).map((x) => `${x.web_naam}: ${ikEuro(x.web_prijs)} → ${ikEuro(wsDoel(x))}`).join("\n")}${lijst.length > 15 ? `\n… en ${lijst.length - 15} meer` : ""}`)) {
+    const lijst = (ws.zichtbaar || []).filter((x) => wsKanSchrijven(x) && ws.selP.has(x.koppeling_id));
+    if (lijst.length && confirm(`De prijs van ${lijst.length} producten in de webshop gelijkzetten aan de kassaprijs?\n\n${lijst.slice(0, 15).map((x) => `${x.web_naam}: ${ikEuro(x.web_prijs)} → ${ikEuro(wsDoel(x))}`).join("\n")}${lijst.length > 15 ? `\n… en ${lijst.length - 15} meer` : ""}`)) {
       let ok = 0; const mis = [];
       for (const x of lijst) {
         b.textContent = `Bezig… ${ok + mis.length + 1}/${lijst.length}`;
         try { await wsWebprijsZetten(x); ok++; } catch (err) { mis.push(x.web_naam); }
       }
+      ws.selP.clear();
       melding(`${ok} webshopprijzen aangepast${mis.length ? `; niet gelukt: ${mis.join(", ")}` : ""}`, mis.length > 0);
       wsTekenen(); return;
     }
@@ -4037,8 +4061,20 @@ $("webshop").addEventListener("click", async (e) => {
 $("webshop").addEventListener("change", (e) => {
   if (e.target.id === "wsAkkoord") { ws.akkoordTonen = e.target.checked; wsTekenen(); }
   if (e.target.id === "wsConcepten") { ws.concepten = e.target.checked; wsTekenen(); }
+  if (e.target.classList.contains("ws-sel")) {
+    const set = e.target.dataset.s === "P" ? ws.selP : ws.selN;
+    if (e.target.checked) set.add(e.target.dataset.id); else set.delete(e.target.dataset.id);
+    wsTekenen();
+  }
+  if (e.target.classList.contains("ws-alle")) {
+    const P = e.target.dataset.s === "P", set = P ? ws.selP : ws.selN;
+    const ids = P ? (ws.zichtbaar || []).filter(wsKanSchrijven).map((x) => x.koppeling_id) : (ws.nieuwZichtbaar || []).map((a) => a.id);
+    for (const id of ids) { if (e.target.checked) set.add(id); else set.delete(id); }
+    wsTekenen();
+  }
 });
 $("webshop").addEventListener("input", (e) => {
+  if (e.target.classList.contains("ws-nieuwnaam")) { ws.nieuwNaam[e.target.closest("tr").dataset.a] = e.target.value; return; }
   if (e.target.classList.contains("ws-art") && e.target.closest("tr")) { const pt = e.target.closest("tr").dataset.pt; if (ws.ongekoppeld.some((x) => x.naam === pt)) vk.koppelKeuze[pt] = e.target.value; return; }
   if (e.target.id !== "wsZoek") return;
   ws.zoek = e.target.value;

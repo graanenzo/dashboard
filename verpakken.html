@@ -593,7 +593,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 14:30";
+const VERSIE = "2026-12-10 14:45";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3684,7 +3684,10 @@ async function wsLaden() {
     const label = await sbAlles(() => sb.from("artikelen").select("id, naam, plu, prijs, label_verpakkingen!inner(inhoud, actief, product_code)")
       .eq("actief", true).eq("label_verpakkingen.actief", true).order("naam").order("id"));
     const gekoppeldeArt = new Set([...cat, ...oud].map((c) => c.artikel_id).filter(Boolean));
-    ws.labelNieuw = label.filter((a) => !gekoppeldeArt.has(a.id) && !wsIs25kg(a)).map((a) => ({ ...a, inhoud: a.label_verpakkingen.inhoud, code: a.label_verpakkingen.product_code }));
+    const verborgen = new Set(((await sb.from("webshop_label_verborgen").select("artikel_id")).data || []).map((v) => v.artikel_id));
+    const open = label.filter((a) => !gekoppeldeArt.has(a.id) && !wsIs25kg(a)).map((a) => ({ ...a, inhoud: a.label_verpakkingen.inhoud, code: a.label_verpakkingen.product_code }));
+    ws.labelNieuw = open.filter((a) => !verborgen.has(a.id));
+    ws.labelVerborgen = open.filter((a) => verborgen.has(a.id));
     Object.assign(ws, { bestellingen: best, top, cat, prijzen: gekoppeld, ongekoppeld: cat.filter((c) => !c.koppeling_id), sync: sync.data, geladen: true });
   } catch (e) { melding("Webshop laden lukte niet: " + (e.message || e), true); }
   wsTekenen();
@@ -3759,22 +3762,25 @@ function wsNieuwHtml() {
     </tbody></table></div>
     ${(() => { const n = cl.filter((c) => ws.selC.has(String(c.woo_id))).length; return n || cl.filter((c) => !c.varianten).length > 1 ? `<div style="margin:-8px 0 16px"><button type="button" class="btn stil ar-klein" data-ws="samenvoegen" ${n >= 2 ? "" : "disabled"} title="Losse concepten van verschillende verpakkingen samenvoegen tot één product met Gewicht als keuze">Geselecteerde (${n}) samenvoegen tot één product met varianten</button></div>` : ""; })()}` : "";
   return conc + `
-    <p class="ik-uitleg" style="margin:0 0 10px">Actieve producten uit de label-app die nog niet aan een webshopproduct gekoppeld zijn (zakken van 25 kg niet). Verpakkingen van hetzelfde label-product staan onder elkaar; met <b>Als één product met varianten toevoegen</b> worden ze één product met <b>Gewicht</b> als keuze (zoals de andere producten in de webshop). <b>Los toevoegen</b> maakt een los product. Alles komt in WooCommerce als <b>concept</b>, met de kassaprijs, de beschrijving en de aanvullende informatie (ingrediënten, allergenen, bewaren, houdbaar, voedingswaarde, bereiding) uit de label-app, en koppelt het meteen. Het staat pas online als je het in WooCommerce publiceert (foto, omschrijving en categorie voeg je daar toe). Staat het product al in de webshop, klik dan <b>Koppel</b> bij het voorstel.</p>
+    <p class="ik-uitleg" style="margin:0 0 10px">Actieve producten uit de label-app die nog niet aan een webshopproduct gekoppeld zijn (zakken van 25 kg niet). Verpakkingen van hetzelfde label-product staan onder elkaar; met <b>Als product met varianten toevoegen</b> (onder de verpakkingen) worden ze één product met <b>Gewicht</b> als keuze (zoals de andere producten in de webshop). <b>Los toevoegen</b> maakt een los product. Alles komt in WooCommerce als <b>concept</b>, met de kassaprijs, de beschrijving en de aanvullende informatie (ingrediënten, allergenen, bewaren, houdbaar, voedingswaarde, bereiding) uit de label-app, en koppelt het meteen. Het staat pas online als je het in WooCommerce publiceert (foto, omschrijving en categorie voeg je daar toe). Staat het product al in de webshop, klik dan <b>Koppel</b> bij het voorstel. Wil je iets niet in de webshop, klik dan <b>Verwijder uit lijst</b>; onderaan kun je het terugzetten.</p>
     <div class="ik-zoek"><input id="wsZoek" placeholder="Zoek product of PLU" value="${esc(ws.zoek)}" autocomplete="off"></div>
     ${(() => { const kan = lijst.filter((a) => Number(a.prijs) > 0); ws.nieuwZichtbaar = kan; const n = kan.filter((a) => ws.selN.has(a.id)).length;
       return `<div style="margin:0 0 8px"><button type="button" class="btn ok ar-klein" data-ws="nieuw-sel" ${n ? "" : "disabled"}>Geselecteerde (${n}) als concept toevoegen</button></div>`; })()}
     ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel"><thead><tr><th><input type="checkbox" class="ws-alle" data-s="N" title="Alles selecteren" ${lijst.some((a) => Number(a.prijs) > 0) && lijst.filter((a) => Number(a.prijs) > 0).every((a) => ws.selN.has(a.id)) ? "checked" : ""}></th><th>Label-app</th><th class="n">Kassaprijs</th><th>Naam in webshop</th><th></th></tr></thead><tbody>
-      ${wsGegroepeerd(lijst).map(({ a, groep }) => groep ? `<tr class="ws-groep" data-code="${esc(groep.code)}"><td></td><td colspan="4" style="background:var(--zacht,#f4f1ea)">
-          <b>Product met varianten</b> <input class="ws-groepnaam" value="${esc(ws.groepNaam[groep.code] ?? groep.naam)}" style="min-width:240px">
-          <span class="ik-uitleg">${groep.leden.length} verpakkingen: ${groep.leden.map((x) => esc(x.inhoud || "")).join(", ")}</span>
-          <button type="button" class="btn ok ar-klein" data-ws="nieuw-groep" ${groep.leden.filter((x) => Number(x.prijs) > 0).length >= 2 ? "" : "disabled"}>Als één product met varianten toevoegen</button></td></tr>` : (() => { const al = wsBestaatAl(a); return `<tr data-a="${a.id}">
+      ${wsGegroepeerd(lijst).map(({ a, groep }) => groep ? `<tr class="ws-groep" data-code="${esc(groep.code)}" style="background:var(--zacht,#f4f1ea)"><td></td>
+          <td colspan="2"><b>Of samen als één product met varianten</b><br><span class="ik-uitleg">${groep.leden.length} verpakkingen: ${groep.leden.map((x) => esc(x.inhoud || "")).join(", ")}</span></td>
+          <td><input class="ws-groepnaam" value="${esc(ws.groepNaam[groep.code] ?? groep.naam)}" style="width:100%;min-width:240px"></td>
+          <td><button type="button" class="btn ok ar-klein" data-ws="nieuw-groep" ${groep.leden.filter((x) => Number(x.prijs) > 0).length >= 2 ? "" : "disabled"}>Als product met varianten toevoegen</button></td></tr>` : (() => { const al = wsBestaatAl(a); return `<tr data-a="${a.id}">
         <td><input type="checkbox" class="ws-sel" data-s="N" data-id="${a.id}" ${ws.selN.has(a.id) ? "checked" : ""} ${Number(a.prijs) > 0 ? "" : "disabled"}></td>
         <td>${esc(a.naam)}${a.plu != null ? ` <span class="ik-uitleg">${a.plu}</span>` : ""}
           ${al ? `<br><span class="ik-uitleg">Staat misschien al in de webshop: <b>${esc(al.naam)}</b> (${ikEuro(al.webshop_prijs)})</span> <button type="button" class="btn stil ar-klein" data-ws="nieuw-koppel" data-woo="${al.woo_id}">Koppel hieraan</button>` : ""}</td>
         <td class="n">${Number(a.prijs) > 0 ? ikEuro(a.prijs) : `<span class="ik-uitleg">geen prijs</span>`}</td>
         <td><input class="ws-nieuwnaam" value="${esc(ws.nieuwNaam[a.id] ?? wsWebNaam(a))}" style="width:100%;min-width:240px"></td>
-        <td><button type="button" class="btn ok ar-klein" data-ws="nieuw" ${Number(a.prijs) > 0 ? "" : "disabled title=\"Eerst een prijs geven in de label-app\""}>Los toevoegen</button></td></tr>`; })()).join("")}
-    </tbody></table></div>` : `<div class="leeg"><strong>Alles uit de label-app staat in de webshop</strong></div>`}`;
+        <td><button type="button" class="btn ok ar-klein" data-ws="nieuw" ${Number(a.prijs) > 0 ? "" : "disabled title=\"Eerst een prijs geven in de label-app\""}>Los toevoegen</button>
+          <br><button type="button" class="btn stil ar-klein" data-ws="nieuw-verberg" style="margin-top:4px" title="Niet meer tonen in deze lijst (terug te zetten onderaan)">Verwijder uit lijst</button></td></tr>`; })()).join("")}
+    </tbody></table></div>` : `<div class="leeg"><strong>Alles uit de label-app staat in de webshop</strong></div>`}
+    ${(ws.labelVerborgen || []).length ? `<div style="margin-top:14px"><button type="button" class="btn stil ar-klein" data-ws="verborgen-tonen">${ws.verborgenTonen ? "Verberg" : "Toon"} verwijderd uit de lijst (${ws.labelVerborgen.length})</button>
+      ${ws.verborgenTonen ? `<div class="ik-tabelwrap" style="margin-top:8px"><table class="ik-tabel vk-tabel"><tbody>${ws.labelVerborgen.map((a) => `<tr data-a="${a.id}"><td>${esc(a.naam)}${a.plu != null ? ` <span class="ik-uitleg">${a.plu}</span>` : ""}</td><td class="n">${Number(a.prijs) > 0 ? ikEuro(a.prijs) : ""}</td><td><button type="button" class="btn stil ar-klein" data-ws="nieuw-terug">Terugzetten</button></td></tr>`).join("")}</tbody></table></div>` : ""}</div>` : ""}`;
 }
 // Label-producten met meerdere verpakkingen bij elkaar, met een kopregel per groep
 function wsGegroepeerd(lijst) {
@@ -3783,8 +3789,8 @@ function wsGegroepeerd(lijst) {
   const uit = [];
   for (const [code, leden] of per) {
     leden.sort((x, y) => (vkGewicht(x.naam) ?? 1e9) - (vkGewicht(y.naam) ?? 1e9));
+    for (const a of leden) uit.push({ a, inGroep: leden.length > 1 });
     if (leden.length > 1) uit.push({ groep: { code, leden, naam: wsWebNaam(leden[0]).split(" - ")[0] } });
-    for (const a of leden) uit.push({ a });
   }
   return uit;
 }
@@ -4096,6 +4102,26 @@ $("webshop").addEventListener("click", async (e) => {
       } catch (err) { melding("Toevoegen lukte niet: " + (err.message || err), true); }
     }
   }
+  if (act === "nieuw-verberg" && tr) {
+    const a = (ws.labelNieuw || []).find((x) => x.id === tr.dataset.a);
+    if (a) {
+      const { data: u } = await sb.auth.getUser();
+      const { error } = await sb.from("webshop_label_verborgen").upsert({ artikel_id: a.id, door: u && u.user ? u.user.email : null });
+      if (error) melding("Verwijderen lukte niet: " + error.message, true);
+      else { ws.labelNieuw = ws.labelNieuw.filter((x) => x.id !== a.id); ws.labelVerborgen = [...(ws.labelVerborgen || []), a]; ws.selN.delete(a.id); melding(`${a.naam} uit de lijst gehaald`); wsTekenen(); }
+    }
+    return;
+  }
+  if (act === "nieuw-terug" && tr) {
+    const a = (ws.labelVerborgen || []).find((x) => x.id === tr.dataset.a);
+    if (a) {
+      const { error } = await sb.from("webshop_label_verborgen").delete().eq("artikel_id", a.id);
+      if (error) melding("Terugzetten lukte niet: " + error.message, true);
+      else { ws.labelVerborgen = ws.labelVerborgen.filter((x) => x.id !== a.id); ws.labelNieuw = [...ws.labelNieuw, a].sort((x, y) => x.naam.localeCompare(y.naam, "nl")); wsTekenen(); }
+    }
+    return;
+  }
+  if (act === "verborgen-tonen") { ws.verborgenTonen = !ws.verborgenTonen; wsTekenen(); return; }
   if (act === "samenvoegen") {
     const cl = (ws.concepten_lijst || []).filter((c) => ws.selC.has(String(c.woo_id)));
     const voorstel = String(cl[0] ? cl[0].naam : "").split(" - ")[0];

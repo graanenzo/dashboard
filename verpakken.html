@@ -589,7 +589,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 10:40";
+const VERSIE = "2026-12-10 11:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3288,13 +3288,18 @@ const vk = {
   periode: (() => { try { return localStorage.getItem("gz-vk-periode") || "30d"; } catch (e) { return "30d"; } })(),
   van: "", tot: "",
   tab: "producten",
+  kanaal: (() => { try { return localStorage.getItem("gz-vk-kanaal") || "alles"; } catch (e) { return "alles"; } })(), // alles | winkel | web
   sort: { key: "omzet_ex", dir: -1 },
   zoek: "",
   filter: null, // { veld: "leverancier" | "soort", waarde }
   rijen: [],
   geladen: false,
   bezig: false,
+  ongekoppeld: [],   // webshopproducten zonder artikel (v_webshop_ongekoppeld)
+  artikelen: null,   // [{ id, naam, soort, plu }] voor het koppelen
+  koppelKeuze: {},   // product_tekst -> gekozen optie
 };
+const VK_KANALEN = [["alles", "Winkel + webshop"], ["winkel", "Winkel (kassa)"], ["web", "Webshop"]];
 const VK_PERIODES = [
   { id: "vandaag", label: "Vandaag" },
   { id: "7d", label: "7 dagen" },
@@ -3304,7 +3309,7 @@ const VK_PERIODES = [
   { id: "alles", label: "Alles" },
   { id: "eigen", label: "Kies data" },
 ];
-const VK_SOORT = { verpakking: "Eigen verpakking", handelsartikel: "Ingekocht", los: "Los per kg", grondstof: "Grondstof", mengsel: "Mengsel", onbekend: "Zonder artikel" };
+const VK_SOORT = { verpakking: "Eigen verpakking", handelsartikel: "Ingekocht", los: "Los per kg", grondstof: "Grondstof", mengsel: "Mengsel", onbekend: "Zonder artikel", web: "Webshop, niet gekoppeld" };
 const vkIso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 function vkBereik() {
@@ -3337,8 +3342,13 @@ async function vkLaden() {
   vkTekenen();
   const [van, tot] = vkBereik();
   try {
-    vk.rijen = await sbAlles(() => sb.rpc("verkoop_overzicht", { p_van: van.toISOString(), p_tot: tot.toISOString() })
-      .order("omzet_ex", { ascending: false }).order("naam"));
+    const [rijen, ong] = await Promise.all([
+      sbAlles(() => sb.rpc("verkoop_overzicht", { p_van: van.toISOString(), p_tot: tot.toISOString(), p_kanaal: vk.kanaal })
+        .order("omzet_ex", { ascending: false }).order("naam")),
+      sbAlles(() => sb.from("v_webshop_ongekoppeld").select("product_tekst, naam, aantal, omzet, laatst").order("omzet", { ascending: false }).order("product_tekst")),
+    ]);
+    vk.rijen = rijen;
+    vk.ongekoppeld = ong;
     vk.geladen = true;
   } catch (e) {
     melding("Verkoop laden lukte niet: " + (e.message || e), true);
@@ -3355,9 +3365,9 @@ const vkAantal = (r) => r.los
 
 // Totalen van een set rijen (voor de kaarten en de groepen).
 function vkTotaal(rijen) {
-  const t = { producten: rijen.length, omzet: 0, omzet_ex: 0, inkoop: 0, omzet_ex_met_inkoop: 0 };
+  const t = { producten: rijen.length, omzet: 0, omzet_ex: 0, inkoop: 0, omzet_ex_met_inkoop: 0, omzet_web: 0 };
   for (const r of rijen) {
-    t.omzet += Number(r.omzet); t.omzet_ex += Number(r.omzet_ex);
+    t.omzet += Number(r.omzet); t.omzet_ex += Number(r.omzet_ex); t.omzet_web += Number(r.omzet_web || 0);
     if (r.inkoop != null) { t.inkoop += Number(r.inkoop); t.omzet_ex_met_inkoop += Number(r.omzet_ex_met_inkoop); }
   }
   t.marge = t.omzet_ex_met_inkoop ? t.omzet_ex_met_inkoop - t.inkoop : null;
@@ -3394,23 +3404,29 @@ function vkTekenen() {
       </nav>
       ${vk.periode === "eigen" ? `<input type="date" id="vkVan" value="${vk.van || vkIso(van)}"> t/m <input type="date" id="vkTot" value="${vk.tot || vkIso(totEind)}">` : ""}
       <span class="ik-uitleg">${vk.periode === "alles" ? "Alle verkopen" : `${arDatum(van)} t/m ${arDatum(totEind)}`}</span>
+    </div>
+    <div class="vk-balk">
+      <nav class="tabs sm-tabs" style="padding:0">
+        ${VK_KANALEN.map(([id, l]) => `<button type="button" data-vk="kanaal" data-k="${id}" aria-pressed="${vk.kanaal === id}">${l}</button>`).join("")}
+      </nav>
     </div>`;
   if (!vk.geladen || vk.bezig) { el.innerHTML = balk + `<div class="ik-bezig">Verkopen laden…</div>`; return; }
 
   const t = vkTotaal(vk.rijen);
   const kaarten = `
     <div class="vk-kpis">
-      <div class="vk-kpi"><b>${ikEuro(t.omzet)}</b><span>Omzet incl. btw</span></div>
+      <div class="vk-kpi"><b>${ikEuro(t.omzet)}</b><span>Omzet incl. btw${vk.kanaal === "alles" ? ` · waarvan webshop ${ikEuro(t.omzet_web)}` : ""}${vk.kanaal !== "winkel" ? " (zonder verzendkosten)" : ""}</span></div>
       <div class="vk-kpi"><b>${ikEuro(t.omzet_ex)}</b><span>Omzet ex btw</span></div>
       <div class="vk-kpi"><b>${t.marge == null ? "–" : ikEuro(t.marge)}</b><span>Marge${t.margePct == null ? "" : " · " + vkPct(t.margePct)} — bekend voor ${vkPct(t.dekking)} van de omzet</span></div>
       <div class="vk-kpi"><b>${t.producten}</b><span>Verschillende producten verkocht</span></div>
     </div>`;
   const tabs = `
     <nav class="tabs sm-tabs" style="padding-top:0">
-      ${[["producten", "Producten"], ["leverancier", "Per leverancier"], ["soort", "Per soort"]].map(([id, l]) => `<button type="button" data-vk="tab" data-t="${id}" aria-pressed="${vk.tab === id}">${l}</button>`).join("")}
+      ${[["producten", "Producten"], ["leverancier", "Per leverancier"], ["soort", "Per soort"], ["koppelen", `Webshop koppelen${vk.ongekoppeld.length ? ` (${vk.ongekoppeld.length})` : ""}`]].map(([id, l]) => `<button type="button" data-vk="tab" data-t="${id}" aria-pressed="${vk.tab === id}">${l}</button>`).join("")}
     </nav>`;
   let inhoud;
-  if (!vk.rijen.length) inhoud = `<div class="leeg"><strong>Geen verkopen in deze periode</strong>Kies een andere periode.</div>`;
+  if (vk.tab === "koppelen") inhoud = vkKoppelHtml();
+  else if (!vk.rijen.length) inhoud = `<div class="leeg"><strong>Geen verkopen in deze periode</strong>Kies een andere periode.</div>`;
   else if (vk.tab === "producten") inhoud = vkProductenHtml(t);
   else inhoud = vkGroepenHtml(vk.tab, t);
   el.innerHTML = balk + kaarten + tabs + inhoud;
@@ -3434,7 +3450,7 @@ function vkProductenHtml(t) {
     <div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
       <thead><tr>
         ${vkKop("naam", "Product", false)}${vkKop("soort", "Soort", false)}${vkKop("leverancier", "Leverancier", false)}
-        ${vkKop("aantal", "Aantal")}${vkKop("bonnen", "Bonnen")}${vkKop("omzet", "Omzet")}${vkKop("omzet_ex", "Ex btw")}${vkKop("marge", "Marge")}${vkKop("margepct", "Marge %")}${vkKop("laatst", "Laatst")}
+        ${vkKop("aantal", "Aantal")}${vkKop("bonnen", "Bonnen")}${vkKop("omzet", "Omzet")}${vk.kanaal === "alles" ? vkKop("omzet_web", "Webshop") : ""}${vkKop("omzet_ex", "Ex btw")}${vkKop("marge", "Marge")}${vkKop("margepct", "Marge %")}${vkKop("laatst", "Laatst")}
       </tr></thead>
       <tbody>${lijst.map((r) => {
         const m = vkMarge(r);
@@ -3446,6 +3462,7 @@ function vkProductenHtml(t) {
           <td class="n">${vkAantal(r)}</td>
           <td class="n">${r.bonnen}</td>
           <td class="n">${ikEuro(r.omzet)}</td>
+          ${vk.kanaal === "alles" ? `<td class="n">${Number(r.omzet_web) ? ikEuro(r.omzet_web) : ""}</td>` : ""}
           <td class="n"><span class="vk-staaf" style="width:${Math.max(2, Math.round(ex / max * 60))}px"></span>${ikEuro(ex)}</td>
           <td class="n">${m == null ? `<span class="ik-uitleg" title="Geen inkoopprijs bekend">–</span>` : ikEuro(m)}</td>
           <td class="n">${m == null ? "–" : vkPct(m / Number(r.omzet_ex_met_inkoop))}</td>
@@ -3484,6 +3501,78 @@ function vkGroepenHtml(veld, t) {
     </table></div>`;
 }
 
+// ---- Webshop koppelen: webshopproduct (tekst uit WooCommerce) -> artikel.
+const vkOptie = (a) => `${a.naam}${a.plu != null ? ` (PLU ${a.plu})` : ""}`;
+function vkGewicht(t) {
+  const m = [...String(t).toLowerCase().replace(/,/g, ".").matchAll(/(\d+(?:\.\d+)?)\s*(kg|kilo|gram|gr|g)\b/g)].pop();
+  if (!m) return null;
+  return Math.round(Number(m[1]) * (m[2] === "kg" || m[2] === "kilo" ? 1000 : 1));
+}
+function vkWoorden(t) {
+  return arNorm(String(t).split(" – ")[0].replace(/(\d+(?:[.,]\d+)?)\s*(kg|kilo|gram|gr|g)\b/gi, "").replace(/eitwit/gi, "eiwit"));
+}
+// Dice-overeenkomst op lettergrepen van twee tekens (0..1).
+function vkLijkt(a, b) {
+  const paren = (s) => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const p = s.slice(i, i + 2); m.set(p, (m.get(p) || 0) + 1); } return m; };
+  const x = paren(a), y = paren(b);
+  let gelijk = 0, tot = 0;
+  for (const [p, n] of x) { gelijk += Math.min(n, y.get(p) || 0); tot += n; }
+  for (const n of y.values()) tot += n;
+  return tot ? (2 * gelijk) / tot : 0;
+}
+function vkVoorstel(tekst) {
+  if (!vk.artikelen) return null;
+  const g = vkGewicht(tekst.split(" – ").slice(-1)[0]) ?? vkGewicht(tekst);
+  const w = vkWoorden(tekst);
+  let best = null, score = 0;
+  for (const a of vk.artikelen) {
+    if (a.soort === "grondstof" && a.plu == null) continue; // grondstof die niet los verkocht wordt
+    if ((vkGewicht(a.naam) ?? null) !== g) continue;
+    const sc = vkLijkt(w, vkWoorden(a.naam));
+    if (sc > score) { score = sc; best = a; }
+  }
+  return score >= 0.5 ? best : null;
+}
+async function vkArtikelenLaden() {
+  if (vk.artikelen) return;
+  try {
+    vk.artikelen = await sbAlles(() => sb.from("artikelen").select("id, naam, soort, plu").eq("actief", true).order("naam").order("id"));
+  } catch (e) { melding("Artikelen laden lukte niet: " + (e.message || e), true); vk.artikelen = []; }
+}
+function vkKoppelHtml() {
+  if (!vk.artikelen) { vkArtikelenLaden().then(vkTekenen); return `<div class="ik-bezig">Artikelen laden…</div>`; }
+  const uitleg = `<p class="ik-uitleg" style="margin:0 0 10px">De webshop gebruikt eigen productnamen. Koppel elk webshopproduct één keer aan het artikel uit de kassa/label-app; daarna telt het mee bij dat product (omzet, marge, leverancier, soort). Er staat een voorstel klaar: controleer het en klik <b>Koppel</b>, of kies zelf een ander artikel.</p>`;
+  if (!vk.ongekoppeld.length) return uitleg + `<div class="leeg"><strong>Alles is gekoppeld</strong>Nieuwe webshopproducten verschijnen hier vanzelf.</div>`;
+  return uitleg + `
+    <datalist id="vkArtLijst">${vk.artikelen.map((a) => `<option value="${esc(vkOptie(a))}">`).join("")}</datalist>
+    <div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
+      <thead><tr><th>Webshopproduct</th><th class="n">Aantal</th><th class="n">Omzet</th><th class="n">Laatst</th><th>Artikel</th><th></th></tr></thead>
+      <tbody>${vk.ongekoppeld.map((x, i) => {
+        if (!(x.product_tekst in vk.koppelKeuze)) { const v = vkVoorstel(x.product_tekst); vk.koppelKeuze[x.product_tekst] = v ? vkOptie(v) : ""; }
+        return `<tr data-i="${i}">
+          <td>${esc(x.naam)}</td>
+          <td class="n">${Number(x.aantal)}</td>
+          <td class="n">${ikEuro(x.omzet)}</td>
+          <td class="n">${arDatum(x.laatst)}</td>
+          <td><input class="vk-koppel" list="vkArtLijst" value="${esc(vk.koppelKeuze[x.product_tekst])}" placeholder="Zoek artikel…" style="width:100%;min-width:260px"></td>
+          <td><button type="button" class="btn ok ar-klein" data-vk="koppel">Koppel</button></td>
+        </tr>`;
+      }).join("")}</tbody>
+    </table></div>`;
+}
+async function vkKoppel(tr) {
+  const x = vk.ongekoppeld[Number(tr.dataset.i)];
+  const keuze = tr.querySelector(".vk-koppel").value.trim();
+  const a = vk.artikelen.find((y) => vkOptie(y) === keuze);
+  if (!a) { melding("Kies een artikel uit de lijst", true); return; }
+  const { error } = await sb.from("webshop_koppeling").upsert({ product_tekst: x.product_tekst, artikel_id: a.id, aantal_per_stuk: 1 }, { onConflict: "product_tekst" });
+  if (error) { melding("Koppelen lukte niet: " + error.message, true); return; }
+  vk.ongekoppeld = vk.ongekoppeld.filter((y) => y !== x);
+  vk.verouderd = true; // cijfers opnieuw ophalen zodra je terug gaat naar het overzicht
+  melding(`${x.naam} → ${a.naam}`);
+  vkTekenen();
+}
+
 $("verkoop").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-vk], [data-vks], [data-vkgroep]");
   if (!b) return;
@@ -3507,8 +3596,14 @@ $("verkoop").addEventListener("click", async (e) => {
     vk.tab = b.dataset.t;
     if (vk.tab !== "producten") vk.filter = null;
     vk.sort = { key: "omzet_ex", dir: -1 };
-    vkTekenen();
+    if (vk.verouderd && vk.tab !== "koppelen") { vk.verouderd = false; await vkLaden(); } else vkTekenen();
   }
+  if (act === "kanaal") {
+    vk.kanaal = b.dataset.k;
+    try { localStorage.setItem("gz-vk-kanaal", vk.kanaal); } catch (er) {}
+    await vkLaden();
+  }
+  if (act === "koppel") { b.disabled = true; await vkKoppel(b.closest("tr")); b.disabled = false; }
   if (act === "filter-weg") { vk.filter = null; vkTekenen(); }
 });
 $("verkoop").addEventListener("change", async (e) => {
@@ -3516,6 +3611,7 @@ $("verkoop").addEventListener("change", async (e) => {
   if (e.target.id === "vkTot") { vk.tot = e.target.value; await vkLaden(); }
 });
 $("verkoop").addEventListener("input", (e) => {
+  if (e.target.classList.contains("vk-koppel")) { const x = vk.ongekoppeld[Number(e.target.closest("tr").dataset.i)]; if (x) vk.koppelKeuze[x.product_tekst] = e.target.value; return; }
   if (e.target.id !== "vkZoek") return;
   vk.zoek = e.target.value;
   clearTimeout(vkTekenen.t);

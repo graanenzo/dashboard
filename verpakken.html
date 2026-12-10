@@ -593,7 +593,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 12:30";
+const VERSIE = "2026-12-10 13:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3801,13 +3801,12 @@ function wsPrijzenHtml() {
   const gelijk = ws.prijzen.filter((p) => wsZichtbaar(p) && p.web_prijs != null && !wsVerschil(p)).length;
   ws.zichtbaar = lijst;
   return `
-    <p class="ik-uitleg" style="margin:0 0 10px">De kassaprijs is de goede prijs. <b>Nu in webshop</b> is de actuele prijs uit WooCommerce, <b>Moet worden</b> de prijs die je daar invult. Klik <b>Woo</b> om het product in WooCommerce te openen; na het aanpassen klik je <b>Webshop ophalen</b> en verdwijnt het uit de lijst. <b>Akkoord</b> = bewust verschil. Klopt de koppeling niet, klik dan <b>Ander artikel</b>. ${gelijk} gekoppelde producten hebben al dezelfde prijs.</p>
+    <p class="ik-uitleg" style="margin:0 0 10px">De kassaprijs is de goede prijs. <b>Nu in webshop</b> is de actuele prijs uit WooCommerce, <b>Moet worden</b> de prijs die je daar invult. Klik <b>Woo</b> om het product in WooCommerce te openen; na het aanpassen klik je <b>Webshop ophalen</b> en verdwijnt het uit de lijst. Klopt de koppeling niet, klik dan <b>Ander artikel</b>. ${gelijk} gekoppelde producten hebben al dezelfde prijs.</p>
     <div class="ik-zoek">
       <input id="wsZoek" placeholder="Zoek product" value="${esc(ws.zoek)}" autocomplete="off">
       <nav class="tabs sm-tabs" style="padding:0">
         ${[["alle", "Alle"], ["duurder", "Web duurder"], ["goedkoper", "Web goedkoper"]].map(([id, l]) => `<button type="button" data-ws="richting" data-r="${id}" aria-pressed="${ws.richting === id}">${l}</button>`).join("")}
       </nav>
-      <label class="ar-check"><input type="checkbox" id="wsAkkoord" ${ws.akkoordTonen ? "checked" : ""}> Afgehandelde tonen</label>
       ${lijst.length ? `<button type="button" class="btn stil ar-klein" data-ws="kopieer" title="Lijst met nieuwe webshopprijzen kopiëren">Lijst kopiëren</button>` : ""}
     </div>
     ${vk.artikelen && ws.wijzig ? `<datalist id="wsArtLijst">${vk.artikelen.map((a) => `<option value="${esc(vkOptie(a))}">`).join("")}</datalist>` : ""}
@@ -3820,7 +3819,7 @@ function wsPrijzenHtml() {
           : wsAkkoord(p) ? `<span class="ik-uitleg">✓ akkoord</span>`
           : wsNogOud(p) ? `<span class="ik-uitleg" style="color:#c0392b">na aanpassing toch oude prijs betaald</span><br>` : "";
         const knoppen = gv ? `<button type="button" class="btn ok ar-klein" data-ws="gewicht" data-g="${gv}" title="Webshop verkoopt zakjes: tel ${gv} kg per stuk">Zakje = ${String(gv).replace(".", ",")} kg</button>`
-          : wsAfgehandeld(p) ? "" : `<button type="button" class="btn stil ar-klein" data-ws="akkoord" title="Bewust verschil">Akkoord</button>`;
+          : "";
         const woo = p.woo_id ? `<a class="btn ok ar-klein" href="${WS_ADMIN}${p.parent_id || p.woo_id}" target="_blank" rel="noopener" title="Product openen in WooCommerce">Woo ↗</a> ` : "";
         return `<tr data-k="${p.koppeling_id}">
           <td>${esc(p.web_naam)}${p.status && p.status !== "publish" ? ` <span class="ik-uitleg">(${esc(p.status)})</span>` : ""}${p.los_van_catalogus ? `<br><span class="ik-uitleg">niet gevonden in de webshop; laatst betaalde prijs</span>` : ""}</td>

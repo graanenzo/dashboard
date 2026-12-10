@@ -593,7 +593,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 11:30";
+const VERSIE = "2026-12-10 12:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3643,6 +3643,7 @@ const ws = {
   prijzen: [],
   ongekoppeld: [],
   richting: "alle",       // alle | duurder | goedkoper
+  wijzig: null,           // koppeling_id waarvan het artikel gewijzigd wordt
   akkoordTonen: false,
   zoek: "",
 };
@@ -3674,6 +3675,13 @@ async function wsLaden() {
 const wsWebPerEenheid = (p) => p.web_prijs == null ? null : Math.round(Number(p.web_prijs) / Number(p.aantal_per_stuk || 1) * 100) / 100;
 const wsVerschil = (p) => { const w = wsWebPerEenheid(p); return w == null || p.kassa_prijs == null ? null : Math.round((w - Number(p.kassa_prijs)) * 100) / 100; };
 const wsAkkoord = (p) => p.akkoord_web != null && Number(p.akkoord_web) === Number(p.web_prijs) && Number(p.akkoord_kassa) === Number(p.kassa_prijs);
+// Prijs die de webshop per stuk zou moeten vragen: de kassaprijs (de goede prijs) maal het aantal per stuk.
+const wsDoel = (p) => p.kassa_prijs == null ? null : Math.round(Number(p.kassa_prijs) * Number(p.aantal_per_stuk || 1) * 100) / 100;
+// In de webshop aangepast naar de huidige doelprijs. Komt er daarna nog een bestelling met de oude prijs, dan telt het niet.
+const wsAangepast = (p) => p.web_aangepast_prijs != null && Number(p.web_aangepast_prijs) === wsDoel(p)
+  && (Number(p.web_prijs) === wsDoel(p) || !p.laatst || new Date(p.laatst) <= new Date(p.web_aangepast_op));
+const wsNogOud = (p) => p.web_aangepast_prijs != null && Number(p.web_aangepast_prijs) === wsDoel(p) && !wsAangepast(p);
+const wsAfgehandeld = (p) => wsAkkoord(p) || wsAangepast(p);
 const wsLos = (p) => p.soort === "grondstof" && p.plu != null;
 // Zakje van een los-per-kg-artikel dat nog als 1 kg telt: voorstel voor het gewicht per stuk.
 function wsGewichtVoorstel(p) {
@@ -3686,7 +3694,7 @@ function wsGewichtVoorstel(p) {
 function wsTekenen() {
   const el = $("wsInhoud"); if (!el) return;
   if (!ws.geladen) { el.innerHTML = `<div class="ik-bezig">Webshop laden…</div>`; return; }
-  const open = ws.prijzen.filter((p) => wsVerschil(p) && !wsAkkoord(p)).length;
+  const open = ws.prijzen.filter((p) => wsVerschil(p) && !wsAfgehandeld(p)).length;
   const gewicht = ws.prijzen.filter(wsGewichtVoorstel).length;
   const tabs = `<nav class="tabs sm-tabs" style="padding-top:0">
     ${[["overzicht", "Overzicht"], ["prijzen", `Prijsverschillen${open ? ` (${open})` : ""}`], ["koppelingen", `Koppelingen${ws.ongekoppeld.length ? ` (${ws.ongekoppeld.length} open)` : ""}`]]
@@ -3739,41 +3747,54 @@ function wsOverzichtHtml() {
 
 function wsPrijzenHtml() {
   let lijst = ws.prijzen.filter((p) => p.web_prijs != null && wsVerschil(p));
-  if (!ws.akkoordTonen) lijst = lijst.filter((p) => !wsAkkoord(p));
+  if (!ws.akkoordTonen) lijst = lijst.filter((p) => !wsAfgehandeld(p));
   if (ws.richting === "duurder") lijst = lijst.filter((p) => wsVerschil(p) > 0);
   if (ws.richting === "goedkoper") lijst = lijst.filter((p) => wsVerschil(p) < 0);
   const q = arNorm(ws.zoek).split(" ").filter(Boolean);
   if (q.length) lijst = lijst.filter((p) => q.every((w) => arNorm(`${p.web_naam} ${p.artikel} ${p.plu ?? ""}`).includes(w)));
   lijst.sort((a, b) => Math.abs(wsVerschil(b) / Number(b.kassa_prijs || 1)) - Math.abs(wsVerschil(a) / Number(a.kassa_prijs || 1)));
   const gelijk = ws.prijzen.filter((p) => p.web_prijs != null && !wsVerschil(p)).length;
+  ws.zichtbaar = lijst;
   return `
-    <p class="ik-uitleg" style="margin:0 0 10px">Laatst betaalde webprijs per stuk naast de kassaprijs. Bij zakjes van een los-per-kg-artikel wordt de webprijs omgerekend naar de kiloprijs. ${gelijk} gekoppelde producten hebben dezelfde prijs. De webshopprijs zelf pas je aan in WooCommerce; hier kun je de kassaprijs gelijkzetten of het verschil accepteren (dan verdwijnt het tot een van beide prijzen verandert). Let op: een kortingscode in de webshop telt mee in de betaalde prijs.</p>
+    <p class="ik-uitleg" style="margin:0 0 10px">De kassaprijs is de goede prijs. <b>Moet worden</b> is de prijs die je in WooCommerce invult. Daarna klik je <b>Aangepast</b>: het product verdwijnt uit de lijst, en komt terug als er daarna toch nog een bestelling met de oude prijs binnenkomt. <b>Akkoord</b> = bewust verschil. Klopt de koppeling niet, klik dan <b>Ander artikel</b>. ${gelijk} gekoppelde producten hebben al dezelfde prijs. De webprijs is de laatst betaalde prijs; een kortingscode telt daarin mee.</p>
     <div class="ik-zoek">
       <input id="wsZoek" placeholder="Zoek product" value="${esc(ws.zoek)}" autocomplete="off">
       <nav class="tabs sm-tabs" style="padding:0">
         ${[["alle", "Alle"], ["duurder", "Web duurder"], ["goedkoper", "Web goedkoper"]].map(([id, l]) => `<button type="button" data-ws="richting" data-r="${id}" aria-pressed="${ws.richting === id}">${l}</button>`).join("")}
       </nav>
-      <label class="ar-check"><input type="checkbox" id="wsAkkoord" ${ws.akkoordTonen ? "checked" : ""}> Geaccepteerde tonen</label>
+      <label class="ar-check"><input type="checkbox" id="wsAkkoord" ${ws.akkoordTonen ? "checked" : ""}> Afgehandelde tonen</label>
+      ${lijst.length ? `<button type="button" class="btn stil ar-klein" data-ws="kopieer" title="Lijst met nieuwe webshopprijzen kopiëren">Lijst kopiëren</button>` : ""}
     </div>
+    ${vk.artikelen && ws.wijzig ? `<datalist id="wsArtLijst">${vk.artikelen.map((a) => `<option value="${esc(vkOptie(a))}">`).join("")}</datalist>` : ""}
     ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
-      <thead><tr><th>Webshop</th><th>Artikel (kassa)</th><th class="n">Web</th><th class="n">Kassa</th><th class="n">Verschil</th><th class="n">Bestellingen</th><th class="n">Laatst</th><th>Actie</th></tr></thead>
+      <thead><tr><th>Webshop</th><th>Gekoppeld artikel</th><th class="n">Nu in webshop</th><th class="n">Moet worden</th><th class="n">Verschil</th><th class="n">Bestellingen</th><th class="n">Laatst</th><th>Actie</th></tr></thead>
       <tbody>${lijst.map((p) => {
-        const w = wsWebPerEenheid(p), v = wsVerschil(p), per = Number(p.aantal_per_stuk) !== 1;
-        const eenheid = wsLos(p) ? " /kg" : "";
+        const v = wsVerschil(p), doel = wsDoel(p), per = Number(p.aantal_per_stuk) !== 1;
         const gv = wsGewichtVoorstel(p);
+        const status = wsAangepast(p) ? `<span class="ik-uitleg">✓ aangepast ${arDatum(p.web_aangepast_op)}</span>`
+          : wsAkkoord(p) ? `<span class="ik-uitleg">✓ akkoord</span>`
+          : wsNogOud(p) ? `<span class="ik-uitleg" style="color:#c0392b">na aanpassing toch oude prijs betaald</span><br>` : "";
+        const knoppen = gv ? `<button type="button" class="btn ok ar-klein" data-ws="gewicht" data-g="${gv}" title="Webshop verkoopt zakjes: tel ${gv} kg per stuk">Zakje = ${String(gv).replace(".", ",")} kg</button>`
+          : wsAfgehandeld(p) ? "" : `<button type="button" class="btn ok ar-klein" data-ws="aangepast" title="Prijs in WooCommerce is aangepast naar ${ikEuro(doel)}">Aangepast</button>
+            <button type="button" class="btn stil ar-klein" data-ws="akkoord" title="Bewust verschil">Akkoord</button>`;
         return `<tr data-k="${p.koppeling_id}">
           <td>${esc(p.web_naam)}${Number(p.web_min) !== Number(p.web_max) ? `<br><span class="ik-uitleg">betaald ${ikEuro(p.web_min)} – ${ikEuro(p.web_max)}</span>` : ""}</td>
-          <td>${esc(p.artikel)}${p.plu != null ? ` <span class="ik-uitleg">${p.plu}</span>` : ""}${p.label_verpakking_id ? ` <span class="ik-uitleg">· label-app</span>` : ""}</td>
-          <td class="n">${ikEuro(p.web_prijs)}${per ? `<br><span class="ik-uitleg">= ${ikEuro(w)}${eenheid}</span>` : ""}</td>
-          <td class="n">${ikEuro(p.kassa_prijs)}${eenheid ? `<span class="ik-uitleg">${eenheid}</span>` : ""}</td>
-          <td class="n" style="color:${v > 0 ? "var(--busy)" : "#c0392b"};font-weight:700">${v > 0 ? "+" : ""}${ikEuro(v)}<br><span class="ik-uitleg">${vkPct(v / Number(p.kassa_prijs || 1))} web ${v > 0 ? "duurder" : "goedkoper"}</span></td>
+          <td>${esc(p.artikel)}${p.plu != null ? ` <span class="ik-uitleg">${p.plu}</span>` : ""}${per ? `<br><span class="ik-uitleg">${String(Number(p.aantal_per_stuk)).replace(".", ",")} × ${ikEuro(p.kassa_prijs)}${wsLos(p) ? " /kg" : ""}</span>` : ""}</td>
+          <td class="n">${ikEuro(p.web_prijs)}</td>
+          <td class="n" style="font-weight:700">${ikEuro(doel)}</td>
+          <td class="n" style="color:${v > 0 ? "var(--busy)" : "#c0392b"}">${v > 0 ? "+" : ""}${ikEuro(Math.round((Number(p.web_prijs) - doel) * 100) / 100)}<br><span class="ik-uitleg">${vkPct(v / Number(p.kassa_prijs || 1))} ${v > 0 ? "te duur" : "te goedkoop"}</span></td>
           <td class="n">${p.bestellingen}</td>
           <td class="n">${arDatum(p.laatst)}</td>
-          <td style="white-space:nowrap">
-            ${gv ? `<button type="button" class="btn ok ar-klein" data-ws="gewicht" data-g="${gv}" title="Webshop verkoopt zakjes: tel ${gv} kg per stuk">Zakje = ${String(gv).replace(".", ",")} kg</button>`
-              : `<button type="button" class="btn ok ar-klein" data-ws="kassaprijs" title="Kassaprijs gelijkzetten aan de webprijs">Kassa → ${ikEuro(w)}</button>
-            ${wsAkkoord(p) ? `<span class="ik-uitleg">geaccepteerd</span>` : `<button type="button" class="btn stil ar-klein" data-ws="akkoord" title="Bewust verschil">Akkoord</button>`}`}
-          </td></tr>`;
+          <td style="white-space:nowrap">${status}${knoppen}
+            <button type="button" class="btn stil ar-klein" data-ws="wijzig" title="Aan een ander artikel koppelen">Ander artikel</button></td></tr>
+          ${ws.wijzig === p.koppeling_id ? `<tr data-pt="${esc(p.product_tekst)}" data-k="${p.koppeling_id}" class="ws-wijzigrij"><td colspan="8">
+            ${vk.artikelen ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <span>Koppel <b>${esc(p.web_naam)}</b> aan</span>
+              <input class="ws-art" list="wsArtLijst" value="" placeholder="Zoek artikel…" style="flex:1;min-width:260px" autofocus>
+              <label>Per stuk <input class="ws-per" type="number" step="0.001" min="0.001" value="${Number(p.aantal_per_stuk)}" style="width:80px"></label>
+              <button type="button" class="btn ok ar-klein" data-ws="opslaan">Opslaan</button>
+              <button type="button" class="btn stil ar-klein" data-ws="wijzig">Annuleren</button></div>` : `<span class="ik-bezig">Artikelen laden…</span>`}
+          </td></tr>` : ""}`;
       }).join("")}</tbody></table></div>` : `<div class="leeg"><strong>Geen prijsverschillen</strong>${ws.akkoordTonen ? "" : "Geaccepteerde verschillen zijn verborgen."}</div>`}`;
 }
 
@@ -3821,6 +3842,12 @@ $("webshop").addEventListener("click", async (e) => {
   if (act === "periode") { ws.periode = b.dataset.p; await wsLaden(); return; }
   if (act === "herladen") { await wsLaden(); return; }
   if (act === "richting") { ws.richting = b.dataset.r; wsTekenen(); return; }
+  if (act === "wijzig") {
+    ws.wijzig = ws.wijzig === tr.dataset.k ? null : tr.dataset.k; wsTekenen();
+    if (ws.wijzig && !vk.artikelen) { await vkArtikelenLaden(); wsTekenen(); }
+    const inp = $("wsInhoud").querySelector(".ws-wijzigrij .ws-art"); if (inp) inp.focus();
+    return;
+  }
   b.disabled = true;
   if (act === "akkoord" && p) {
     if (await wsBijwerken(p.koppeling_id, { akkoord_web: p.web_prijs, akkoord_kassa: p.kassa_prijs, akkoord_op: new Date().toISOString() })) {
@@ -3836,20 +3863,15 @@ $("webshop").addEventListener("click", async (e) => {
     for (const x of lijst) { const g = wsGewichtVoorstel(x); if (await wsBijwerken(x.koppeling_id, { aantal_per_stuk: g })) x.aantal_per_stuk = g; }
     melding(`Gewicht per zakje ingesteld bij ${lijst.length} koppeling${lijst.length === 1 ? "" : "en"}`); wsTekenen();
   }
-  if (act === "kassaprijs" && p) {
-    const nieuw = wsWebPerEenheid(p);
-    const label = !!p.label_verpakking_id;
-    if (confirm(`Kassaprijs van ${p.artikel} van ${ikEuro(p.kassa_prijs)} naar ${ikEuro(nieuw)}?${label ? "\n\nDit product komt uit de label-app: de prijs verandert daar ook. Nieuwe stickers krijgen de nieuwe prijs; stickers die al op de producten zitten houden hun oude prijs." : ""}\n\nDe kassa's nemen het binnen 10 minuten over.`)) {
-      const { error } = label
-        ? await sb.from("label_verpakkingen").update({ prijs: nieuw, bijgewerkt_op: new Date().toISOString() }).eq("id", p.label_verpakking_id)
-        : await sb.from("artikelen").update({ prijs: nieuw }).eq("id", p.artikel_id);
-      if (error) melding("Prijs aanpassen lukte niet: " + error.message, true);
-      else {
-        for (const x of ws.prijzen) if (x.artikel_id === p.artikel_id) x.kassa_prijs = nieuw;
-        ar.geladen = false; vk.geladen = false; ik.geladen = false;
-        melding(`${p.artikel}: kassaprijs ${ikEuro(nieuw)}`); wsTekenen();
-      }
+  if (act === "aangepast" && p) {
+    const doel = wsDoel(p), nu = new Date().toISOString();
+    if (await wsBijwerken(p.koppeling_id, { web_aangepast_prijs: doel, web_aangepast_op: nu })) {
+      Object.assign(p, { web_aangepast_prijs: doel, web_aangepast_op: nu }); melding(`${p.web_naam}: aangepast naar ${ikEuro(doel)}`); wsTekenen();
     }
+  }
+  if (act === "kopieer") {
+    const tekst = (ws.zichtbaar || []).filter((x) => !wsAfgehandeld(x) && !wsGewichtVoorstel(x)).map((x) => `${x.web_naam}: ${ikEuro(x.web_prijs)} → ${ikEuro(wsDoel(x))}`).join("\n");
+    try { await navigator.clipboard.writeText(tekst); melding("Lijst gekopieerd"); } catch (_) { melding("Kopiëren lukte niet", true); }
   }
   if ((act === "koppel" || act === "opslaan") && tr) {
     const keuze = tr.querySelector(".ws-art").value.trim();
@@ -3859,7 +3881,7 @@ $("webshop").addEventListener("click", async (e) => {
     if (!(per > 0)) { melding("Per stuk moet groter dan 0 zijn", true); b.disabled = false; return; }
     const { error } = await sb.from("webshop_koppeling").upsert({ product_tekst: tr.dataset.pt, artikel_id: a.id, aantal_per_stuk: per }, { onConflict: "product_tekst" });
     if (error) melding("Opslaan lukte niet: " + error.message, true);
-    else { melding(`${tr.dataset.pt.split(" – ")[0]} → ${a.naam}`); vk.geladen = false; await wsLaden(); return; }
+    else { melding(`${tr.dataset.pt.split(" – ")[0]} → ${a.naam}`); vk.geladen = false; ws.wijzig = null; await wsLaden(); return; }
   }
   if (act === "ontkoppel" && p) {
     if (confirm(`Koppeling van “${p.web_naam}” met ${p.artikel} weghalen?`)) {

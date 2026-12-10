@@ -436,6 +436,18 @@ ul.ik-regels { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px;
 .vk-staaf { display: inline-block; height: 8px; border-radius: 4px; background: var(--graan); vertical-align: middle; margin-right: 6px; }
 .vk-chip { display: inline-flex; gap: 6px; align-items: center; background: var(--graan-soft); border-radius: 999px; padding: 4px 10px; font-weight: 700; font-size: 0.85rem; }
 .vk-chip button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 0 2px; }
+.vk-filters label { display: inline-flex; gap: 6px; align-items: center; font-weight: 700; font-size: 0.9rem; }
+.vk-filters select { font: inherit; font-weight: 400; padding: 7px 9px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); max-width: 240px; }
+.vk-filtertag { display: inline-block; background: var(--graan-soft); border-radius: 999px; padding: 1px 8px; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
+.vk-dagen-kaart { background: var(--paper); border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+.vk-dagen-kop { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 8px; }
+.vk-dagen { display: flex; align-items: flex-end; gap: 3px; height: 70px; }
+.vk-dag { flex: 1; height: 100%; display: flex; align-items: flex-end; min-width: 3px; }
+.vk-dag i { display: block; width: 100%; background: var(--graan); border-radius: 3px 3px 0 0; }
+.vk-dag:hover i { opacity: 0.7; }
+.vk-dagen-as { display: flex; justify-content: space-between; margin-top: 4px; }
+.vk-var { display: inline-block; white-space: nowrap; background: var(--graan-soft); border-radius: 6px; padding: 1px 7px; margin: 1px 4px 1px 0; font-size: 0.85rem; }
+.vk-let { background: var(--graan-soft); border-radius: 8px; padding: 8px 10px; margin: 0 0 10px; }
 </style>
 </head>
 <body>
@@ -593,7 +605,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 15:00";
+const VERSIE = "2026-12-10 16:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -1046,7 +1058,7 @@ const ONDERDELEN = [
   { id: "overige-bestellingen", naam: "Overige bestellingen", uitleg: "Bestellingen van vaste klanten per mail", klaar: true, overig: true },
   { id: "mengen", naam: "Mengen", uitleg: "Mengsels maken en afvinken", klaar: true, taak: true },
   { id: "winkel-inkoop", afdeling: "winkel", naam: "Odin inkoop & voorraad", uitleg: "Odin-levering inlezen en controleren, voorraad tellen", klaar: true, inkoop: true },
-  { id: "winkel-verkoop", afdeling: "winkel", naam: "Verkoop", uitleg: "Omzet, best en minst verkocht, marge per product, leverancier en soort", klaar: true, verkoop: true },
+  { id: "winkel-verkoop", afdeling: "winkel", naam: "Verkoop", uitleg: "Omzet, best en minst verkocht, per gewicht, leverancier en soort, en wat niet loopt", klaar: true, verkoop: true },
   { id: "winkel-webshop", afdeling: "winkel", naam: "Webshop", uitleg: "Webshopverkoop, prijsverschillen met de kassa en koppelingen", klaar: true, webshop: true },
   { id: "winkel-artikelen", afdeling: "winkel", naam: "Artikelen", uitleg: "PLU-lijst van de kassa: prijzen, barcodes, nieuwe producten, opschonen", klaar: true, artikelen: true },
   { id: "winkel-schoonmaak", afdeling: "winkel", naam: "Schoonmaak", uitleg: "Schoonmaakrooster winkel afvinken", klaar: true, schoonmaak: true },
@@ -3300,8 +3312,13 @@ const vk = {
   kanaal: (() => { try { return localStorage.getItem("gz-vk-kanaal") || "alles"; } catch (e) { return "alles"; } })(), // alles | winkel | web
   sort: { key: "omzet_ex", dir: -1 },
   zoek: "",
-  filter: null, // { veld: "leverancier" | "soort", waarde }
+  f: { soort: "", lev: "", gewicht: "" }, // filters voor alle tabbladen ("" = alles)
+  traag: "0",        // Loopt niet: max. aantal verkocht in de periode
+  nieuwWeg: true,    // Loopt niet: artikelen die pas in de periode zijn aangemaakt overslaan
   rijen: [],
+  dagen: [],         // omzet per dag (verkoop_per_dag)
+  stil: null,        // alle actieve kassa-artikelen met verkoop in de periode (verkoop_stilstaand)
+  sinds: null,       // eerste kassaverkoop in de database
   geladen: false,
   bezig: false,
   ongekoppeld: [],   // webshopproducten zonder artikel (v_webshop_ongekoppeld)
@@ -3319,7 +3336,33 @@ const VK_PERIODES = [
   { id: "eigen", label: "Kies data" },
 ];
 const VK_SOORT = { verpakking: "Eigen verpakking", handelsartikel: "Ingekocht", los: "Los per kg", grondstof: "Grondstof", mengsel: "Mengsel", onbekend: "Zonder artikel", web: "Webshop, niet gekoppeld" };
+const VK_TABS = [["producten", "Producten"], ["basis", "Per product (alle gewichten)"], ["gewicht", "Per gewicht"], ["leverancier", "Per leverancier"], ["soort", "Per soort"], ["traag", "Loopt niet"]];
+const VK_GEEN_LEV = "__geen";
 const vkIso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// Inhoud/gewicht van een rij: sleutel om op te filteren/groeperen, label om te tonen.
+const vkGewKey = (r) => r.los || r.soort === "los" ? "los" : r.inhoud == null ? "?" : `${Number(r.inhoud)}${r.inhoud_eenheid || "g"}`;
+function vkGewLabel(k) {
+  if (k === "los") return "Los per kg";
+  if (k === "?" || !k) return "Onbekend";
+  const n = parseFloat(k), ml = k.endsWith("ml");
+  const fmt = (x) => x.toLocaleString("nl-NL", { maximumFractionDigits: 2 });
+  return n >= 1000 ? `${fmt(n / 1000)} ${ml ? "liter" : "kg"}` : `${fmt(n)} ${ml ? "ml" : "g"}`;
+}
+const vkGewOrde = (k) => (k === "los" ? 1e9 : k === "?" ? 2e9 : parseFloat(k));
+const vkLevKey = (r) => r.leverancier || VK_GEEN_LEV;
+const vkLevNaam = (k) => (k === VK_GEEN_LEV ? "Niet ingevuld" : k);
+const vkLevHtml = (r) => (r.leverancier ? esc(r.leverancier) : `<span class="ik-uitleg">niet ingevuld</span>`);
+const vkFilterActief = () => !!(vk.f.soort || vk.f.lev || vk.f.gewicht);
+function vkFilter(lijst) {
+  return lijst.filter((r) => (!vk.f.soort || r.soort === vk.f.soort)
+    && (!vk.f.lev || vkLevKey(r) === vk.f.lev)
+    && (!vk.f.gewicht || vkGewKey(r) === vk.f.gewicht));
+}
+function vkZoekFilter(lijst) {
+  const q = arNorm(vk.zoek).split(" ").filter(Boolean);
+  return q.length ? lijst.filter((r) => q.every((w) => arNorm(`${r.naam} ${r.plu ?? ""} ${r.leverancier || ""}`).includes(w))) : lijst;
+}
 
 function vkBereik() {
   const nu = new Date();
@@ -3348,22 +3391,35 @@ async function vkOpenen() {
 
 async function vkLaden() {
   vk.bezig = true;
+  vk.stil = null;
   vkTekenen();
   const [van, tot] = vkBereik();
+  const p = { p_van: van.toISOString(), p_tot: tot.toISOString(), p_kanaal: vk.kanaal };
   try {
-    const [rijen, ong] = await Promise.all([
-      sbAlles(() => sb.rpc("verkoop_overzicht", { p_van: van.toISOString(), p_tot: tot.toISOString(), p_kanaal: vk.kanaal })
-        .order("omzet_ex", { ascending: false }).order("naam")),
+    const [rijen, ong, dagen] = await Promise.all([
+      sbAlles(() => sb.rpc("verkoop_overzicht", p).order("omzet_ex", { ascending: false }).order("naam")),
       sbAlles(() => sb.from("v_webshop_ongekoppeld").select("product_tekst, naam, aantal, omzet, laatst").order("omzet", { ascending: false }).order("product_tekst")),
+      sbAlles(() => sb.rpc("verkoop_per_dag", p).order("dag")),
+      vk.sinds ? null : sb.from("verkopen").select("tijd").is("geannuleerd_op", null).order("tijd").limit(1).then(({ data }) => { vk.sinds = data && data[0] ? data[0].tijd : null; }),
     ]);
     vk.rijen = rijen;
     vk.ongekoppeld = ong;
+    vk.dagen = dagen;
     vk.geladen = true;
+    if (vk.tab === "traag") await vkStilLaden(false);
   } catch (e) {
     melding("Verkoop laden lukte niet: " + (e.message || e), true);
   }
   vk.bezig = false;
   vkTekenen();
+}
+
+async function vkStilLaden(tekenen = true) {
+  const [van, tot] = vkBereik();
+  try {
+    vk.stil = await sbAlles(() => sb.rpc("verkoop_stilstaand", { p_van: van.toISOString(), p_tot: tot.toISOString(), p_kanaal: vk.kanaal }).order("naam").order("artikel_id"));
+  } catch (e) { melding("Producten die niet lopen laden lukte niet: " + (e.message || e), true); vk.stil = []; }
+  if (tekenen) vkTekenen();
 }
 
 const vkMarge = (r) => (r.inkoop == null ? null : Number(r.omzet_ex_met_inkoop) - Number(r.inkoop));
@@ -3374,9 +3430,10 @@ const vkAantal = (r) => r.los
 
 // Totalen van een set rijen (voor de kaarten en de groepen).
 function vkTotaal(rijen) {
-  const t = { producten: rijen.length, omzet: 0, omzet_ex: 0, inkoop: 0, omzet_ex_met_inkoop: 0, omzet_web: 0 };
+  const t = { producten: rijen.length, omzet: 0, omzet_ex: 0, inkoop: 0, omzet_ex_met_inkoop: 0, omzet_web: 0, stuks: 0 };
   for (const r of rijen) {
     t.omzet += Number(r.omzet); t.omzet_ex += Number(r.omzet_ex); t.omzet_web += Number(r.omzet_web || 0);
+    if (!r.los) t.stuks += Number(r.aantal);
     if (r.inkoop != null) { t.inkoop += Number(r.inkoop); t.omzet_ex_met_inkoop += Number(r.omzet_ex_met_inkoop); }
   }
   t.marge = t.omzet_ex_met_inkoop ? t.omzet_ex_met_inkoop - t.inkoop : null;
@@ -3401,6 +3458,42 @@ function vkKop(key, label, n = true) {
   return `<th class="${n ? "n" : ""}${actief ? " actief" : ""}" data-vks="${key}" title="Sorteren">${label}${actief ? (vk.sort.dir < 0 ? " ↓" : " ↑") : ""}</th>`;
 }
 
+// Keuzelijsten voor soort, leverancier en gewicht (met aantal producten erbij).
+function vkFilterBalk() {
+  const bron = vk.tab === "traag" && vk.stil ? vk.stil : vk.rijen;
+  const tel = (keyFn) => { const m = new Map(); for (const r of bron) { const k = keyFn(r); m.set(k, (m.get(k) || 0) + 1); } return m; };
+  const opties = (m, labelFn, gekozen, sorteer) => [...m].sort(sorteer).map(([k, n]) => `<option value="${esc(k)}" ${k === gekozen ? "selected" : ""}>${esc(labelFn(k))} (${n})</option>`).join("")
+    + (gekozen && !m.has(gekozen) ? `<option value="${esc(gekozen)}" selected>${esc(labelFn(gekozen))} (0)</option>` : "");
+  const opNaam = (lab) => (a, b) => lab(a[0]).localeCompare(lab(b[0]), "nl");
+  const soortLab = (k) => VK_SOORT[k] || k;
+  const levSort = (a, b) => (a[0] === VK_GEEN_LEV) - (b[0] === VK_GEEN_LEV) || a[0].localeCompare(b[0], "nl");
+  return `
+    <div class="vk-balk vk-filters">
+      <label>Soort <select id="vkFSoort"><option value="">Alle soorten</option>${opties(tel((r) => r.soort), soortLab, vk.f.soort, opNaam(soortLab))}</select></label>
+      <label>Leverancier <select id="vkFLev"><option value="">Alle leveranciers</option>${opties(tel(vkLevKey), vkLevNaam, vk.f.lev, levSort)}</select></label>
+      <label>Gewicht <select id="vkFGew"><option value="">Alle gewichten</option>${opties(tel(vkGewKey), vkGewLabel, vk.f.gewicht, (a, b) => vkGewOrde(a[0]) - vkGewOrde(b[0]))}</select></label>
+      ${vkFilterActief() ? `<button type="button" class="btn stil ar-klein" data-vk="filter-weg">Filters wissen</button>` : ""}
+    </div>`;
+}
+
+// Omzet per dag als staafjes (alleen het kanaal telt, niet de filters).
+function vkDagenHtml() {
+  if (vk.dagen.length < 2) return "";
+  const max = Math.max(...vk.dagen.map((d) => Number(d.omzet)), 1);
+  const omzet = vk.dagen.reduce((s, d) => s + Number(d.omzet), 0);
+  const bonnen = vk.dagen.reduce((s, d) => s + Number(d.bonnen), 0);
+  const besteDag = vk.dagen.reduce((b, d) => (Number(d.omzet) > Number(b.omzet) ? d : b));
+  const wd = (s) => new Date(s + "T12:00").toLocaleDateString("nl-NL", { weekday: "short", day: "numeric", month: "short" });
+  return `
+    <div class="vk-dagen-kaart">
+      <div class="vk-dagen-kop"><b>Omzet per dag</b><span class="ik-uitleg">${vk.dagen.length} verkoopdagen · gemiddeld ${ikEuro(omzet / vk.dagen.length)} per dag · gemiddelde bon ${ikEuro(bonnen ? omzet / bonnen : 0)} · beste dag ${wd(besteDag.dag)} (${ikEuro(besteDag.omzet)})${vkFilterActief() ? " · alle producten, filters tellen hier niet mee" : ""}</span></div>
+      <div class="vk-dagen" role="img" aria-label="Omzet per dag">
+        ${vk.dagen.map((d) => `<div class="vk-dag" title="${wd(d.dag)}: ${ikEuro(d.omzet)} · ${d.bonnen} bonnen${Number(d.omzet_web) ? " · webshop " + ikEuro(d.omzet_web) : ""}"><i style="height:${Math.max(2, Math.round(Number(d.omzet) / max * 100))}%"></i></div>`).join("")}
+      </div>
+      <div class="vk-dagen-as ik-uitleg"><span>${wd(vk.dagen[0].dag)}</span><span>${wd(vk.dagen[vk.dagen.length - 1].dag)}</span></div>
+    </div>`;
+}
+
 function vkTekenen() {
   const el = $("vkInhoud");
   if (!el) return;
@@ -3421,53 +3514,57 @@ function vkTekenen() {
     </div>`;
   if (!vk.geladen || vk.bezig) { el.innerHTML = balk + `<div class="ik-bezig">Verkopen laden…</div>`; return; }
 
-  const t = vkTotaal(vk.rijen);
+  const gefilterd = vkFilter(vk.rijen);
+  const t = vkTotaal(gefilterd);
+  const filterTxt = vkFilterActief() ? `<span class="vk-filtertag">gefilterd</span>` : "";
   const kaarten = `
     <div class="vk-kpis">
-      <div class="vk-kpi"><b>${ikEuro(t.omzet)}</b><span>Omzet incl. btw${vk.kanaal === "alles" ? ` · waarvan webshop ${ikEuro(t.omzet_web)}` : ""}${vk.kanaal !== "winkel" ? " (zonder verzendkosten)" : ""}</span></div>
-      <div class="vk-kpi"><b>${ikEuro(t.omzet_ex)}</b><span>Omzet ex btw</span></div>
+      <div class="vk-kpi"><b>${ikEuro(t.omzet)}</b><span>Omzet incl. btw ${filterTxt}${vk.kanaal === "alles" ? ` · waarvan webshop ${ikEuro(t.omzet_web)}` : ""}${vk.kanaal !== "winkel" ? " (zonder verzendkosten)" : ""}</span></div>
+      <div class="vk-kpi"><b>${ikEuro(t.omzet_ex)}</b><span>Omzet ex btw${vkFilterActief() && vk.rijen.length ? ` · ${vkPct(t.omzet_ex / (vkTotaal(vk.rijen).omzet_ex || 1))} van het totaal` : ""}</span></div>
       <div class="vk-kpi"><b>${t.marge == null ? "–" : ikEuro(t.marge)}</b><span>Marge${t.margePct == null ? "" : " · " + vkPct(t.margePct)} — bekend voor ${vkPct(t.dekking)} van de omzet</span></div>
-      <div class="vk-kpi"><b>${t.producten}</b><span>Verschillende producten verkocht</span></div>
+      <div class="vk-kpi"><b>${t.producten}</b><span>Verschillende producten verkocht · ${Math.round(t.stuks).toLocaleString("nl-NL")} stuks</span></div>
     </div>`;
   const tabs = `
     <nav class="tabs sm-tabs" style="padding-top:0">
-      ${[["producten", "Producten"], ["leverancier", "Per leverancier"], ["soort", "Per soort"], ["koppelen", `Webshop koppelen${vk.ongekoppeld.length ? ` (${vk.ongekoppeld.length})` : ""}`]].map(([id, l]) => `<button type="button" data-vk="tab" data-t="${id}" aria-pressed="${vk.tab === id}">${l}</button>`).join("")}
+      ${[...VK_TABS, ["koppelen", `Webshop koppelen${vk.ongekoppeld.length ? ` (${vk.ongekoppeld.length})` : ""}`]].map(([id, l]) => `<button type="button" data-vk="tab" data-t="${id}" aria-pressed="${vk.tab === id}">${l}</button>`).join("")}
     </nav>`;
   let inhoud;
   if (vk.tab === "koppelen") inhoud = vkKoppelHtml();
+  else if (vk.tab === "traag") inhoud = vkTraagHtml();
   else if (!vk.rijen.length) inhoud = `<div class="leeg"><strong>Geen verkopen in deze periode</strong>Kies een andere periode.</div>`;
-  else if (vk.tab === "producten") inhoud = vkProductenHtml(t);
-  else inhoud = vkGroepenHtml(vk.tab, t);
-  el.innerHTML = balk + kaarten + tabs + inhoud;
+  else if (!gefilterd.length) inhoud = `<div class="leeg"><strong>Niets verkocht met deze filters</strong>Kies een andere soort, leverancier of gewicht.</div>`;
+  else if (vk.tab === "producten") inhoud = vkProductenHtml(gefilterd);
+  else inhoud = vkGroepenHtml(vk.tab, gefilterd, t);
+  const filters = vk.tab === "koppelen" ? "" : vkFilterBalk();
+  el.innerHTML = balk + kaarten + vkDagenHtml() + tabs + filters + inhoud;
 }
 
-function vkProductenHtml(t) {
-  let lijst = vk.rijen;
-  if (vk.filter) lijst = lijst.filter((r) => (vk.filter.veld === "soort" ? r.soort : r.leverancier) === vk.filter.waarde);
-  const q = arNorm(vk.zoek).split(" ").filter(Boolean);
-  if (q.length) lijst = lijst.filter((r) => q.every((w) => arNorm(`${r.naam} ${r.plu ?? ""} ${r.leverancier}`).includes(w)));
+function vkProductenHtml(gefilterd) {
+  let lijst = vkZoekFilter(gefilterd);
   const waarde = (r, k) => k === "marge" ? vkMarge(r) : k === "margepct" ? (r.inkoop == null || !Number(r.omzet_ex_met_inkoop) ? null : vkMarge(r) / Number(r.omzet_ex_met_inkoop))
-    : k === "naam" || k === "leverancier" ? String(r[k] || "") : k === "soort" ? VK_SOORT[r.soort] || r.soort : Number(r[k]);
+    : k === "naam" ? String(r.naam || "") : k === "leverancier" ? (r.leverancier || null) : k === "soort" ? VK_SOORT[r.soort] || r.soort
+    : k === "inhoud" ? (vkGewKey(r) === "?" ? null : vkGewOrde(vkGewKey(r))) : k === "laatst" ? (r.laatst ? new Date(r.laatst).getTime() : null) : Number(r[k]);
   lijst = vkSorteer(lijst, waarde);
-  const max = Math.max(...vk.rijen.map((r) => Number(r.omzet_ex)), 1);
+  const max = Math.max(...gefilterd.map((r) => Number(r.omzet_ex)), 1);
   return `
     <div class="ik-zoek">
       <input id="vkZoek" placeholder="Zoek product, PLU of leverancier" value="${esc(vk.zoek)}" autocomplete="off">
-      ${vk.filter ? `<span class="vk-chip">${esc(vk.filter.veld === "soort" ? VK_SOORT[vk.filter.waarde] || vk.filter.waarde : vk.filter.waarde)} <button type="button" data-vk="filter-weg" aria-label="Filter weghalen">×</button></span>` : ""}
       <span class="ik-uitleg">${lijst.length} product${lijst.length === 1 ? "" : "en"} · klik op een kolom om te sorteren (nog eens = omgekeerd, bijv. minst verkocht)</span>
     </div>
     <div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
       <thead><tr>
-        ${vkKop("naam", "Product", false)}${vkKop("soort", "Soort", false)}${vkKop("leverancier", "Leverancier", false)}
+        ${vkKop("naam", "Product", false)}${vkKop("inhoud", "Inhoud")}${vkKop("soort", "Soort", false)}${vkKop("leverancier", "Leverancier", false)}
         ${vkKop("aantal", "Aantal")}${vkKop("bonnen", "Bonnen")}${vkKop("omzet", "Omzet")}${vk.kanaal === "alles" ? vkKop("omzet_web", "Webshop") : ""}${vkKop("omzet_ex", "Ex btw")}${vkKop("marge", "Marge")}${vkKop("margepct", "Marge %")}${vkKop("laatst", "Laatst")}
       </tr></thead>
       <tbody>${lijst.map((r) => {
         const m = vkMarge(r);
         const ex = Number(r.omzet_ex);
+        const g = vkGewKey(r);
         return `<tr>
           <td>${esc(r.naam || "")}${r.plu != null ? ` <span class="ik-uitleg">${r.plu}</span>` : ""}</td>
+          <td class="n">${g === "?" ? `<span class="ik-uitleg">–</span>` : vkGewLabel(g)}</td>
           <td>${esc(VK_SOORT[r.soort] || r.soort)}</td>
-          <td>${esc(r.leverancier)}</td>
+          <td>${vkLevHtml(r)}</td>
           <td class="n">${vkAantal(r)}</td>
           <td class="n">${r.bonnen}</td>
           <td class="n">${ikEuro(r.omzet)}</td>
@@ -3481,25 +3578,44 @@ function vkProductenHtml(t) {
     </table></div>`;
 }
 
-function vkGroepenHtml(veld, t) {
+// Groepen: per soort, leverancier, gewicht of product (alle gewichten samen).
+const VK_GROEP = {
+  soort: { kop: "Soort", key: (r) => r.soort, naam: (k) => VK_SOORT[k] || k },
+  leverancier: { kop: "Leverancier", key: vkLevKey, naam: vkLevNaam },
+  gewicht: { kop: "Gewicht", key: vkGewKey, naam: vkGewLabel, orde: vkGewOrde },
+  basis: { kop: "Product", key: (r) => r.basisnaam || r.naam || "", naam: (k) => k },
+};
+function vkGroepenHtml(veld, gefilterd, t) {
+  const def = VK_GROEP[veld];
   const groepen = new Map();
-  for (const r of vk.rijen) {
-    const k = veld === "soort" ? r.soort : r.leverancier;
+  for (const r of gefilterd) {
+    const k = def.key(r);
     if (!groepen.has(k)) groepen.set(k, []);
     groepen.get(k).push(r);
   }
-  const rijen = [...groepen].map(([k, l]) => ({ k, naam: veld === "soort" ? VK_SOORT[k] || k : k, ...vkTotaal(l) }));
-  const waarde = (g, k) => k === "naam" ? g.naam : k === "margepct" ? g.margePct : k === "aandeel" ? g.omzet_ex : g[k];
+  let rijen = [...groepen].map(([k, l]) => ({ k, l, naam: def.naam(k), orde: def.orde ? def.orde(k) : null, ...vkTotaal(l) }));
+  if (veld === "basis") rijen = vkZoekFilter(rijen);
+  const waarde = (g, k) => k === "naam" ? (def.orde ? g.orde : g.naam) : k === "margepct" ? g.margePct : k === "aandeel" ? g.omzet_ex : g[k];
   const lijst = vkSorteer(rijen, waarde);
+  const varianten = (g) => g.l.slice().sort((a, b) => vkGewOrde(vkGewKey(a)) - vkGewOrde(vkGewKey(b)))
+    .map((r) => `<span class="vk-var" title="${esc(r.naam)} · ${esc(VK_SOORT[r.soort] || r.soort)} · ${ikEuro(r.omzet)}">${vkGewKey(r) === "?" ? esc(r.naam) : vkGewLabel(vkGewKey(r))} <b>${vkAantal(r)}×</b></span>`).join("");
+  const uitleg = {
+    basis: "Hetzelfde product in verschillende gewichten bij elkaar, zodat je ziet welk formaat het best loopt. Klik op een regel om de losse producten te zien.",
+    gewicht: "Omzet per inhoud/gewicht. Combineer met het filter Soort, bijv. alleen Eigen verpakking. Klik op een regel om de producten in dat gewicht te zien.",
+    leverancier: `Klik op een regel om de producten te zien. “Niet ingevuld” zijn artikelen zonder leverancier — die vul je in bij <a href="#winkel-artikelen">Winkel → Artikelen</a>.`,
+    soort: "Klik op een regel om de producten te zien.",
+  }[veld];
   return `
-    <p class="ik-uitleg" style="margin:0 0 10px">Klik op een regel om de producten te zien. Marge is berekend over de producten met een bekende inkoopprijs; “bekend voor” zegt voor welk deel van de omzet dat geldt.</p>
+    ${veld === "basis" ? `<div class="ik-zoek"><input id="vkZoek" placeholder="Zoek product" value="${esc(vk.zoek)}" autocomplete="off"><span class="ik-uitleg">${lijst.length} product${lijst.length === 1 ? "" : "en"}</span></div>` : ""}
+    <p class="ik-uitleg" style="margin:0 0 10px">${uitleg} Marge is berekend over de producten met een bekende inkoopprijs; “bekend voor” zegt voor welk deel van de omzet dat geldt.</p>
     <div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
       <thead><tr>
-        ${vkKop("naam", veld === "soort" ? "Soort" : "Leverancier", false)}${vkKop("producten", "Producten")}${vkKop("omzet", "Omzet")}${vkKop("omzet_ex", "Ex btw")}${vkKop("aandeel", "Aandeel")}${vkKop("marge", "Marge")}${vkKop("margepct", "Marge %")}${vkKop("dekking", "Bekend voor")}
+        ${vkKop("naam", def.kop, false)}${veld === "basis" ? `<th>Verkocht per gewicht</th>` : vkKop("producten", "Producten")}${vkKop("stuks", "Stuks")}${vkKop("omzet", "Omzet")}${vkKop("omzet_ex", "Ex btw")}${vkKop("aandeel", "Aandeel")}${vkKop("marge", "Marge")}${vkKop("margepct", "Marge %")}${vkKop("dekking", "Bekend voor")}
       </tr></thead>
       <tbody>${lijst.map((g) => `<tr data-vkgroep="${esc(g.k)}" data-veld="${veld}">
-        <td>${esc(g.naam)}</td>
-        <td class="n">${g.producten}</td>
+        <td>${veld === "leverancier" && g.k === VK_GEEN_LEV ? `<i>${esc(g.naam)}</i>` : esc(g.naam)}</td>
+        ${veld === "basis" ? `<td>${varianten(g)}</td>` : `<td class="n">${g.producten}</td>`}
+        <td class="n">${g.stuks ? Math.round(g.stuks).toLocaleString("nl-NL") : "–"}</td>
         <td class="n">${ikEuro(g.omzet)}</td>
         <td class="n">${ikEuro(g.omzet_ex)}</td>
         <td class="n"><span class="vk-staaf" style="width:${Math.max(2, Math.round(g.omzet_ex / (t.omzet_ex || 1) * 60))}px"></span>${vkPct(g.omzet_ex / (t.omzet_ex || 1))}</td>
@@ -3508,6 +3624,58 @@ function vkGroepenHtml(veld, t) {
         <td class="n">${vkPct(g.dekking)}</td>
       </tr>`).join("")}</tbody>
     </table></div>`;
+}
+
+// Loopt niet: actieve kassa-artikelen die in de periode niet of nauwelijks verkocht zijn.
+function vkTraagHtml() {
+  if (!vk.stil) { vkStilLaden(); return `<div class="ik-bezig">Artikelen laden…</div>`; }
+  const [van] = vkBereik();
+  const max = Number(vk.traag);
+  // Nieuw = aangemaakt binnen de periode én na de eerste kassadag (de grote import van artikelen telt niet als nieuw).
+  const grens = Math.max(van.getTime(), vk.sinds ? new Date(vk.sinds).getTime() + 86400000 : 0);
+  const isNieuw = (r) => r.sinds && new Date(r.sinds).getTime() >= grens;
+  const kandidaten = vkFilter(vk.stil).filter((r) => Number(r.aantal) <= max);
+  const nieuw = kandidaten.filter(isNieuw).length;
+  let lijst = vkZoekFilter(vk.nieuwWeg ? kandidaten.filter((r) => !isNieuw(r)) : kandidaten);
+  const waarde = (r, k) => k === "naam" ? String(r.naam || "") : k === "leverancier" ? (r.leverancier || null) : k === "soort" ? VK_SOORT[r.soort] || r.soort
+    : k === "inhoud" ? (vkGewKey(r) === "?" ? null : vkGewOrde(vkGewKey(r)))
+    : k === "laatst_ooit" ? (r.laatst_ooit ? new Date(r.laatst_ooit).getTime() : 0) // nog nooit verkocht = oudste
+    : r[k] == null ? null : Number(r[k]);
+  lijst = vkSorteer(lijst, waarde);
+  const dataKort = vk.sinds && new Date(vk.sinds) > van;
+  const nooit = lijst.filter((r) => !r.laatst_ooit).length;
+  return `
+    <div class="vk-balk">
+      <nav class="tabs sm-tabs" style="padding:0">
+        ${[["0", "Niet verkocht"], ["2", "≤ 2 verkocht"], ["5", "≤ 5 verkocht"]].map(([v, l]) => `<button type="button" data-vk="traag" data-n="${v}" aria-pressed="${vk.traag === v}">${l}</button>`).join("")}
+      </nav>
+      <label class="ar-check"><input type="checkbox" id="vkNieuwWeg" ${vk.nieuwWeg ? "checked" : ""}> Nieuwe artikelen verbergen${nieuw ? ` (${nieuw})` : ""}</label>
+    </div>
+    <div class="ik-zoek">
+      <input id="vkZoek" placeholder="Zoek product, PLU of leverancier" value="${esc(vk.zoek)}" autocomplete="off">
+      <span class="ik-uitleg">${lijst.length} van ${vkFilter(vk.stil).length} kassa-artikelen${nooit ? ` · ${nooit} nog nooit verkocht` : ""}</span>
+    </div>
+    ${dataKort ? `<p class="ik-uitleg vk-let"><b>Let op:</b> kassagegevens gaan pas terug tot ${arDatum(vk.sinds)}. Voor de periode daarvoor weten we niets, dus kijk vooral naar “laatst verkocht”. Hoe langer de kassa meedraait, hoe betrouwbaarder deze lijst.</p>` : ""}
+    <p class="ik-uitleg" style="margin:0 0 10px">Producten die in de kassa staan maar ${max ? `hooguit ${max}× ` : "niet "}verkocht zijn in deze periode${vk.kanaal === "winkel" ? " (alleen kassa)" : vk.kanaal === "web" ? " (alleen webshop)" : " (winkel + webshop)"}. Uitzetten of opschonen doe je bij <a href="#winkel-artikelen">Winkel → Artikelen</a>.</p>
+    ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
+      <thead><tr>
+        ${vkKop("naam", "Product", false)}${vkKop("inhoud", "Inhoud")}${vkKop("soort", "Soort", false)}${vkKop("leverancier", "Leverancier", false)}${vkKop("prijs", "Prijs")}${vkKop("aantal", "Verkocht")}${vkKop("omzet", "Omzet")}${vkKop("laatst_ooit", "Laatst verkocht")}${vkKop("voorraad", "Voorraad")}
+      </tr></thead>
+      <tbody>${lijst.map((r) => {
+        const g = vkGewKey(r);
+        return `<tr>
+          <td>${esc(r.naam || "")} <span class="ik-uitleg">${r.plu}</span>${isNieuw(r) ? ` <span class="vk-filtertag">nieuw</span>` : ""}</td>
+          <td class="n">${g === "?" ? `<span class="ik-uitleg">–</span>` : vkGewLabel(g)}</td>
+          <td>${esc(VK_SOORT[r.soort] || r.soort)}</td>
+          <td>${vkLevHtml(r)}</td>
+          <td class="n">${r.prijs != null ? ikEuro(r.prijs) : "–"}</td>
+          <td class="n">${Number(r.aantal) ? Number(r.aantal).toLocaleString("nl-NL", { maximumFractionDigits: 1 }) : "0"}</td>
+          <td class="n">${Number(r.omzet) ? ikEuro(r.omzet) : ""}</td>
+          <td class="n">${r.laatst_ooit ? arDatum(r.laatst_ooit) : `<span class="ik-uitleg">nog nooit</span>`}</td>
+          <td class="n">${r.voorraad == null ? `<span class="ik-uitleg">–</span>` : Number(r.voorraad).toLocaleString("nl-NL", { maximumFractionDigits: 1 })}</td>
+        </tr>`;
+      }).join("")}</tbody>
+    </table></div>` : `<div class="leeg"><strong>Niets gevonden</strong>Alle producten met deze filters zijn ${max ? `vaker dan ${max}×` : ""} verkocht.</div>`}`;
 }
 
 // ---- Webshop koppelen: webshopproduct (tekst uit WooCommerce) -> artikel.
@@ -3584,15 +3752,20 @@ async function vkKoppel(tr) {
 
 $("verkoop").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-vk], [data-vks], [data-vkgroep]");
-  if (!b) return;
+  if (!b || e.target.closest("a")) return;
   if (b.dataset.vks) {
     const k = b.dataset.vks;
-    vk.sort = vk.sort.key === k ? { key: k, dir: -vk.sort.dir } : { key: k, dir: ["naam", "soort", "leverancier"].includes(k) ? 1 : -1 };
+    vk.sort = vk.sort.key === k ? { key: k, dir: -vk.sort.dir } : { key: k, dir: ["naam", "soort", "leverancier", "inhoud", "laatst_ooit"].includes(k) ? 1 : -1 };
     vkTekenen(); return;
   }
   if (b.dataset.vkgroep != null) {
-    vk.filter = { veld: b.dataset.veld, waarde: b.dataset.vkgroep };
-    vk.tab = "producten"; vk.zoek = "";
+    const v = b.dataset.veld, k = b.dataset.vkgroep;
+    if (v === "soort") vk.f.soort = k;
+    else if (v === "leverancier") vk.f.lev = k;
+    else if (v === "gewicht") vk.f.gewicht = k;
+    vk.zoek = v === "basis" ? k : "";
+    vk.tab = "producten";
+    vk.sort = v === "basis" ? { key: "inhoud", dir: 1 } : { key: "omzet_ex", dir: -1 };
     vkTekenen(); return;
   }
   const act = b.dataset.vk;
@@ -3603,8 +3776,8 @@ $("verkoop").addEventListener("click", async (e) => {
   }
   if (act === "tab") {
     vk.tab = b.dataset.t;
-    if (vk.tab !== "producten") vk.filter = null;
-    vk.sort = { key: "omzet_ex", dir: -1 };
+    vk.zoek = "";
+    vk.sort = vk.tab === "gewicht" ? { key: "naam", dir: 1 } : vk.tab === "traag" ? { key: "laatst_ooit", dir: 1 } : { key: "omzet_ex", dir: -1 };
     if (vk.verouderd && vk.tab !== "koppelen") { vk.verouderd = false; await vkLaden(); } else vkTekenen();
   }
   if (act === "kanaal") {
@@ -3612,12 +3785,18 @@ $("verkoop").addEventListener("click", async (e) => {
     try { localStorage.setItem("gz-vk-kanaal", vk.kanaal); } catch (er) {}
     await vkLaden();
   }
+  if (act === "traag") { vk.traag = b.dataset.n; vkTekenen(); }
   if (act === "koppel") { b.disabled = true; await vkKoppel(b.closest("tr")); b.disabled = false; }
-  if (act === "filter-weg") { vk.filter = null; vkTekenen(); }
+  if (act === "filter-weg") { vk.f = { soort: "", lev: "", gewicht: "" }; vkTekenen(); }
 });
 $("verkoop").addEventListener("change", async (e) => {
-  if (e.target.id === "vkVan") { vk.van = e.target.value; await vkLaden(); }
-  if (e.target.id === "vkTot") { vk.tot = e.target.value; await vkLaden(); }
+  const id = e.target.id;
+  if (id === "vkVan") { vk.van = e.target.value; await vkLaden(); }
+  if (id === "vkTot") { vk.tot = e.target.value; await vkLaden(); }
+  if (id === "vkFSoort") { vk.f.soort = e.target.value; vkTekenen(); }
+  if (id === "vkFLev") { vk.f.lev = e.target.value; vkTekenen(); }
+  if (id === "vkFGew") { vk.f.gewicht = e.target.value; vkTekenen(); }
+  if (id === "vkNieuwWeg") { vk.nieuwWeg = e.target.checked; vkTekenen(); }
 });
 $("verkoop").addEventListener("input", (e) => {
   if (e.target.classList.contains("vk-koppel")) { const x = vk.ongekoppeld[Number(e.target.closest("tr").dataset.i)]; if (x) vk.koppelKeuze[x.product_tekst] = e.target.value; return; }

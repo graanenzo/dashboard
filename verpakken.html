@@ -571,7 +571,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-03 16:00";
+const VERSIE = "2026-12-10 09:55";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3393,6 +3393,7 @@ function arTekenen() {
         <option value="geen" ${ar.leverancier === "geen" ? "selected" : ""}>Zonder leverancier</option>
       </select>
       <label class="ar-check"><input type="checkbox" id="arInactief" ${ar.inactief ? "checked" : ""}> Uitgezet</label>
+      <button type="button" class="btn stil" data-ar="herladen" title="Haal de artikellijst opnieuw op uit de database">⟳ Opnieuw laden</button>
       <button type="button" class="btn ok" data-ar="nieuw">+ Nieuw artikel</button>
     </div>
     <nav class="tabs sm-tabs" style="padding-top:0">
@@ -3569,6 +3570,13 @@ $("artikelen").addEventListener("click", async (e) => {
   if (act === "filter") { ar.filter = b.dataset.f; ar.gekozen.clear(); arTekenen(); }
   if (act === "nieuw") { ar.nieuw = !ar.nieuw; arTekenen(); if (ar.nieuw) $("arNNaam").focus(); }
   if (act === "nieuw-weg") { ar.nieuw = false; arTekenen(); }
+  if (act === "herladen") {
+    b.disabled = true; b.textContent = "Laden…";
+    ar.geladen = false;
+    await arLaden();
+    if (ar.geladen) { ar.gekozen.clear(); melding(`Artikellijst opnieuw geladen (${ar.lijst.length} artikelen)`); }
+    arTekenen();
+  }
   if (act === "uit" && tr) await arActief([tr.dataset.id], false);
   if (act === "aan" && tr) await arActief([tr.dataset.id], true);
   if (act === "klaar" && tr) { if (await arBewaar(tr.dataset.id, "uit_kassa", false)) arTekenen(); }

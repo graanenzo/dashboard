@@ -593,7 +593,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 13:15";
+const VERSIE = "2026-12-10 13:30";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3675,6 +3675,10 @@ async function wsLaden() {
     const gekoppeld = cat.filter((c) => c.koppeling_id).map((c) => ({ ...c, web_naam: c.naam, web_prijs: c.webshop_prijs }));
     const bekend = new Set(gekoppeld.map((c) => c.koppeling_id));
     for (const o of oud) if (!bekend.has(o.koppeling_id)) gekoppeld.push({ ...o, status: "publish", los_van_catalogus: true });
+    const label = await sbAlles(() => sb.from("artikelen").select("id, naam, plu, prijs, label_verpakkingen!inner(inhoud, actief)")
+      .eq("actief", true).eq("label_verpakkingen.actief", true).order("naam").order("id"));
+    const gekoppeldeArt = new Set([...cat, ...oud].map((c) => c.artikel_id).filter(Boolean));
+    ws.labelNieuw = label.filter((a) => !gekoppeldeArt.has(a.id) && !wsIs25kg(a)).map((a) => ({ ...a, inhoud: a.label_verpakkingen.inhoud }));
     Object.assign(ws, { bestellingen: best, top, cat, prijzen: gekoppeld, ongekoppeld: cat.filter((c) => !c.koppeling_id), sync: sync.data, geladen: true });
   } catch (e) { melding("Webshop laden lukte niet: " + (e.message || e), true); }
   wsTekenen();
@@ -3712,6 +3716,41 @@ async function wsWebprijsZetten(p) {
   Object.assign(p, { web_prijs: j.prijs, webshop_prijs: j.prijs, normale_prijs: j.normale_prijs, actieprijs: j.actieprijs });
   return j;
 }
+// Nieuwe webshopproducten uit de label-app (concept in WooCommerce). Zakken van 25 kg worden overgeslagen.
+const wsIs25kg = (a) => /^\s*25\s*(kg|kilo)/i.test((a.label_verpakkingen && a.label_verpakkingen.inhoud) || "") || /\b25\s*(kg|kilo)\b/i.test(a.naam);
+function wsWebNaam(a) {
+  const inh = String(a.inhoud || "").trim();
+  let basis = a.naam.trim();
+  if (inh && basis.toLowerCase().endsWith(inh.toLowerCase())) basis = basis.slice(0, -inh.length).trim();
+  const kort = inh.replace(/\bkilo('s)?\b/i, "kg").replace(/\bgram\b/i, "gram");
+  return kort && /\d/.test(kort) ? `${basis} - ${kort}` : a.naam;
+}
+// Ongekoppeld webshopproduct dat waarschijnlijk hetzelfde is (zelfde gewicht, lijkende naam).
+function wsBestaatAl(a) {
+  const g = vkGewicht(a.naam), w = vkWoorden(a.naam);
+  let best = null, score = 0;
+  for (const c of ws.ongekoppeld || []) {
+    if ((vkGewicht(c.naam) ?? null) !== (g ?? null)) continue;
+    const sc = vkLijkt(w, vkWoorden(c.naam));
+    if (sc > score) { score = sc; best = c; }
+  }
+  return score >= 0.5 ? best : null;
+}
+function wsNieuwHtml() {
+  const q = arNorm(ws.zoek).split(" ").filter(Boolean);
+  const lijst = (ws.labelNieuw || []).filter((a) => !q.length || q.every((w) => arNorm(`${a.naam} ${a.plu ?? ""}`).includes(w)));
+  return `
+    <p class="ik-uitleg" style="margin:0 0 10px">Actieve producten uit de label-app die nog niet aan een webshopproduct gekoppeld zijn (zakken van 25 kg niet). <b>Toevoegen</b> maakt het product aan in WooCommerce als <b>concept</b>, met de kassaprijs, en koppelt het meteen. Het staat pas online als je het in WooCommerce publiceert (foto, omschrijving en categorie voeg je daar toe). Staat het product al in de webshop, klik dan <b>Koppel</b> bij het voorstel.</p>
+    <div class="ik-zoek"><input id="wsZoek" placeholder="Zoek product of PLU" value="${esc(ws.zoek)}" autocomplete="off"></div>
+    ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel"><thead><tr><th>Label-app</th><th class="n">Kassaprijs</th><th>Naam in webshop</th><th></th></tr></thead><tbody>
+      ${lijst.map((a) => { const al = wsBestaatAl(a); return `<tr data-a="${a.id}">
+        <td>${esc(a.naam)}${a.plu != null ? ` <span class="ik-uitleg">${a.plu}</span>` : ""}
+          ${al ? `<br><span class="ik-uitleg">Staat misschien al in de webshop: <b>${esc(al.naam)}</b> (${ikEuro(al.webshop_prijs)})</span> <button type="button" class="btn stil ar-klein" data-ws="nieuw-koppel" data-woo="${al.woo_id}">Koppel hieraan</button>` : ""}</td>
+        <td class="n">${Number(a.prijs) > 0 ? ikEuro(a.prijs) : `<span class="ik-uitleg">geen prijs</span>`}</td>
+        <td><input class="ws-nieuwnaam" value="${esc(wsWebNaam(a))}" style="width:100%;min-width:240px"></td>
+        <td><button type="button" class="btn ok ar-klein" data-ws="nieuw" ${Number(a.prijs) > 0 ? "" : "disabled title=\"Eerst een prijs geven in de label-app\""}>Toevoegen</button></td></tr>`; }).join("")}
+    </tbody></table></div>` : `<div class="leeg"><strong>Alles uit de label-app staat in de webshop</strong></div>`}`;
+}
 const wsZichtbaar = (p) => ws.concepten || p.status === "publish";
 
 // Webprijs omgerekend naar de eenheid van het artikel (bijv. zakje 500 g -> per kg).
@@ -3741,14 +3780,14 @@ function wsTekenen() {
   const gewicht = ws.prijzen.filter(wsGewichtVoorstel).length;
   const ongekoppeld = ws.ongekoppeld.filter(wsZichtbaar).length;
   const tabs = `<nav class="tabs sm-tabs" style="padding-top:0">
-    ${[["overzicht", "Overzicht"], ["prijzen", `Prijsverschillen${open ? ` (${open})` : ""}`], ["koppelingen", `Koppelingen${ongekoppeld ? ` (${ongekoppeld} open)` : ""}`]]
+    ${[["overzicht", "Overzicht"], ["prijzen", `Prijsverschillen${open ? ` (${open})` : ""}`], ["koppelingen", `Koppelingen${ongekoppeld ? ` (${ongekoppeld} open)` : ""}`], ["nieuw", `Nieuw uit label-app${ws.labelNieuw ? ` (${ws.labelNieuw.length})` : ""}`]]
       .map(([id, l]) => `<button type="button" data-ws="tab" data-t="${id}" aria-pressed="${ws.tab === id}">${l}</button>`).join("")}
     <span style="margin-left:auto" class="ik-uitleg">${ws.ophalen ? "Webshop wordt opgehaald…" : ws.sync && ws.sync.laatst ? `Webshop opgehaald ${new Date(ws.sync.laatst).toLocaleString("nl-NL", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</span>
     <button type="button" class="btn stil" data-ws="ophalen" ${ws.ophalen ? "disabled" : ""} title="Alle producten en prijzen opnieuw uit WooCommerce halen">⟳ Webshop ophalen</button>
   </nav>
   ${ws.sync && ws.sync.fout ? `<p class="ik-uitleg" style="color:#c0392b">Laatste ophaling mislukt: ${esc(ws.sync.fout)}</p>` : ""}
-  ${ws.tab !== "overzicht" ? `<label class="ar-check" style="display:inline-flex;margin:0 0 8px"><input type="checkbox" id="wsConcepten" ${ws.concepten ? "checked" : ""}> Ook concept- en privéproducten uit de webshop</label>` : ""}`;
-  let inhoud = ws.tab === "prijzen" ? wsPrijzenHtml() : ws.tab === "koppelingen" ? wsKoppelingenHtml() : wsOverzichtHtml();
+  ${ws.tab !== "overzicht" && ws.tab !== "nieuw" ? `<label class="ar-check" style="display:inline-flex;margin:0 0 8px"><input type="checkbox" id="wsConcepten" ${ws.concepten ? "checked" : ""}> Ook concept- en privéproducten uit de webshop</label>` : ""}`;
+  let inhoud = ws.tab === "prijzen" ? wsPrijzenHtml() : ws.tab === "koppelingen" ? wsKoppelingenHtml() : ws.tab === "nieuw" ? wsNieuwHtml() : wsOverzichtHtml();
   if (gewicht && ws.tab !== "koppelingen") inhoud = `<p class="ik-uitleg" style="margin:0 0 10px">⚠ ${gewicht} gekoppelde zakje${gewicht === 1 ? "" : "s"} van een los-per-kg-artikel tell${gewicht === 1 ? "t" : "en"} nog als 1 kg. <button type="button" class="btn ok ar-klein" data-ws="gewicht-alles">Gewicht per zakje instellen</button></p>` + inhoud;
   el.innerHTML = tabs + inhoud;
 }
@@ -3916,6 +3955,35 @@ $("webshop").addEventListener("click", async (e) => {
     const lijst = ws.prijzen.filter(wsGewichtVoorstel);
     for (const x of lijst) { const g = wsGewichtVoorstel(x); if (await wsBijwerken(x.koppeling_id, { aantal_per_stuk: g })) x.aantal_per_stuk = g; }
     melding(`Gewicht per zakje ingesteld bij ${lijst.length} koppeling${lijst.length === 1 ? "" : "en"}`); wsTekenen();
+  }
+  if (act === "nieuw" && tr) {
+    const a = (ws.labelNieuw || []).find((x) => x.id === tr.dataset.a);
+    const naam = tr.querySelector(".ws-nieuwnaam").value.trim();
+    if (a && naam && confirm(`“${naam}” als concept aanmaken in de webshop, prijs ${ikEuro(a.prijs)}?\n\nHet staat pas online als je het in WooCommerce publiceert.`)) {
+      b.textContent = "Bezig…";
+      const { data } = await sb.auth.getSession();
+      const r = await fetch(SUPABASE_URL + "/functions/v1/woocommerce-product-nieuw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY, Authorization: "Bearer " + (data.session ? data.session.access_token : "") },
+        body: JSON.stringify({ artikel_id: a.id, naam }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) melding("Toevoegen lukte niet: " + (j.fout || "code " + r.status), true);
+      else {
+        melding(`${j.naam} staat als concept in de webshop`);
+        window.open(WS_ADMIN + j.woo_id, "_blank", "noopener");
+        vk.geladen = false; await wsLaden(); return;
+      }
+    }
+  }
+  if (act === "nieuw-koppel" && tr) {
+    const a = (ws.labelNieuw || []).find((x) => x.id === tr.dataset.a);
+    const c = (ws.ongekoppeld || []).find((x) => String(x.woo_id) === b.dataset.woo);
+    if (a && c) {
+      const { error } = await sb.from("webshop_koppeling").upsert({ product_tekst: c.naam, woo_id: c.woo_id, artikel_id: a.id, aantal_per_stuk: 1 }, { onConflict: "product_tekst" });
+      if (error) melding("Koppelen lukte niet: " + error.message, true);
+      else { melding(`${c.naam} → ${a.naam}`); vk.geladen = false; await wsLaden(); return; }
+    }
   }
   if (act === "webprijs" && p) {
     const doel = wsDoel(p);

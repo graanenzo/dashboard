@@ -593,7 +593,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 13:45";
+const VERSIE = "2026-12-10 14:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3678,6 +3678,7 @@ async function wsLaden() {
     const gekoppeld = cat.filter((c) => c.koppeling_id).map((c) => ({ ...c, web_naam: c.naam, web_prijs: c.webshop_prijs }));
     const bekend = new Set(gekoppeld.map((c) => c.koppeling_id));
     for (const o of oud) if (!bekend.has(o.koppeling_id)) gekoppeld.push({ ...o, status: "publish", los_van_catalogus: true });
+    ws.concepten_lijst = (await sb.from("webshop_concepten").select("*").order("aangemaakt_op", { ascending: false }).limit(200)).data || [];
     const label = await sbAlles(() => sb.from("artikelen").select("id, naam, plu, prijs, label_verpakkingen!inner(inhoud, actief)")
       .eq("actief", true).eq("label_verpakkingen.actief", true).order("naam").order("id"));
     const gekoppeldeArt = new Set([...cat, ...oud].map((c) => c.artikel_id).filter(Boolean));
@@ -3742,8 +3743,18 @@ function wsBestaatAl(a) {
 function wsNieuwHtml() {
   const q = arNorm(ws.zoek).split(" ").filter(Boolean);
   const lijst = (ws.labelNieuw || []).filter((a) => !q.length || q.every((w) => arNorm(`${a.naam} ${a.plu ?? ""}`).includes(w)));
-  return `
-    <p class="ik-uitleg" style="margin:0 0 10px">Actieve producten uit de label-app die nog niet aan een webshopproduct gekoppeld zijn (zakken van 25 kg niet). <b>Toevoegen</b> maakt het product aan in WooCommerce als <b>concept</b>, met de kassaprijs, en koppelt het meteen. Het staat pas online als je het in WooCommerce publiceert (foto, omschrijving en categorie voeg je daar toe). Staat het product al in de webshop, klik dan <b>Koppel</b> bij het voorstel.</p>
+  const cl = ws.concepten_lijst || [];
+  const conc = cl.length ? `<h3 style="margin:0 0 6px">Concept aangemaakt (${cl.length})</h3>
+    <div class="ik-tabelwrap" style="margin-bottom:16px"><table class="ik-tabel vk-tabel"><thead><tr><th>Product</th><th class="n">Prijs</th><th>Aangemaakt</th><th>Status</th><th></th></tr></thead><tbody>
+      ${cl.map((c) => { const w = (ws.cat || []).find((x) => Number(x.woo_id) === Number(c.woo_id)); const st = w ? w.status : null;
+        return `<tr data-woo="${c.woo_id}"><td>${esc(c.naam || "")}</td><td class="n">${ikEuro(w ? w.webshop_prijs : c.prijs)}</td>
+          <td>${new Date(c.aangemaakt_op).toLocaleString("nl-NL", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
+          <td>${st === "publish" ? "✓ online" : st === "draft" || !st ? "concept" : esc(st)}${c.info_ingevuld ? `<br><span class="ik-uitleg">beschrijving en info ingevuld</span>` : ""}</td>
+          <td style="white-space:nowrap"><a class="btn ok ar-klein" href="${WS_ADMIN}${c.woo_id}" target="_blank" rel="noopener">Openen in WooCommerce ↗</a>
+            ${(st === "draft" || !st) ? `<button type="button" class="btn stil ar-klein" data-ws="aanvullen" title="Beschrijving en aanvullende informatie uit de label-app invullen">${c.info_ingevuld ? "Info opnieuw invullen" : "Beschrijving en info invullen"}</button>` : ""}</td></tr>`; }).join("")}
+    </tbody></table></div>` : "";
+  return conc + `
+    <p class="ik-uitleg" style="margin:0 0 10px">Actieve producten uit de label-app die nog niet aan een webshopproduct gekoppeld zijn (zakken van 25 kg niet). <b>Toevoegen</b> maakt het product aan in WooCommerce als <b>concept</b>, met de kassaprijs, de beschrijving en de aanvullende informatie (ingrediënten, allergenen, bewaren, houdbaar, voedingswaarde, bereiding) uit de label-app, en koppelt het meteen. Het staat pas online als je het in WooCommerce publiceert (foto, omschrijving en categorie voeg je daar toe). Staat het product al in de webshop, klik dan <b>Koppel</b> bij het voorstel.</p>
     <div class="ik-zoek"><input id="wsZoek" placeholder="Zoek product of PLU" value="${esc(ws.zoek)}" autocomplete="off"></div>
     ${(() => { const kan = lijst.filter((a) => Number(a.prijs) > 0); ws.nieuwZichtbaar = kan; const n = kan.filter((a) => ws.selN.has(a.id)).length;
       return `<div style="margin:0 0 8px"><button type="button" class="btn ok ar-klein" data-ws="nieuw-sel" ${n ? "" : "disabled"}>Geselecteerde (${n}) als concept toevoegen</button></div>`; })()}
@@ -3981,11 +3992,22 @@ $("webshop").addEventListener("click", async (e) => {
       b.textContent = "Bezig…";
       try {
         const j = await wsNieuwMaken(a, naam);
-        melding(`${j.naam} staat als concept in de webshop`);
-        window.open(WS_ADMIN + j.woo_id, "_blank", "noopener");
+        melding(`${j.naam} staat als concept in de webshop${j.info ? "" : " (geen labelgegevens gevonden voor de beschrijving)"}. Je vindt het bovenaan bij Concept aangemaakt.`);
         ws.selN.delete(a.id); vk.geladen = false; await wsLaden(); return;
       } catch (err) { melding("Toevoegen lukte niet: " + (err.message || err), true); }
     }
+  }
+  if (act === "aanvullen" && tr) {
+    b.textContent = "Bezig…";
+    const { data } = await sb.auth.getSession();
+    const r = await fetch(SUPABASE_URL + "/functions/v1/woocommerce-product-nieuw", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY, Authorization: "Bearer " + (data.session ? data.session.access_token : "") },
+      body: JSON.stringify({ aanvullen: Number(tr.dataset.woo) }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) melding("Invullen lukte niet: " + (j.fout || "code " + r.status), true);
+    else { melding(`${j.naam}: beschrijving en aanvullende informatie ingevuld`); await wsLaden(); return; }
   }
   if (act === "nieuw-sel") {
     const lijst = (ws.nieuwZichtbaar || []).filter((a) => ws.selN.has(a.id)).map((a) => ({ a, naam: String(ws.nieuwNaam[a.id] ?? wsWebNaam(a)).trim() })).filter((x) => x.naam);

@@ -611,7 +611,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 15:45";
+const VERSIE = "2026-12-10 15:55";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3499,6 +3499,8 @@ function vkDagenHtml() {
   const telDagen = (metWinkel ? d.filter((x) => x.winkel > 0) : d).filter((x) => x.dag !== vandaag || d.length === 1); // vandaag is nog niet af
   const som = (l, k) => l.reduce((t, x) => t + x[k], 0);
   const gem = telDagen.length ? som(telDagen, "totaal") / telDagen.length : 0;
+  const klantenGem = telDagen.length ? som(telDagen, "bonnen") / telDagen.length : 0;
+  const perKlant = som(telDagen, "bonnen") ? som(telDagen, "totaal") / som(telDagen, "bonnen") : 0;
   const besteDag = d.reduce((b, x) => (x.totaal > b.totaal ? x : b));
   const wd = (s) => new Date(s + "T12:00").toLocaleDateString("nl-NL", { weekday: "short", day: "numeric", month: "short" });
   const kort = (s) => new Date(s + "T12:00").toLocaleDateString("nl-NL", { day: "numeric", month: "numeric" });
@@ -3506,10 +3508,10 @@ function vkDagenHtml() {
   return `
     <div class="vk-dagen-kaart">
       <div class="vk-dagen-kop"><b>Omzet per dag (incl. btw)</b>
-        <span class="ik-uitleg">${metWinkel ? `gemiddeld ${ikEuro(gem)} per winkeldag (${telDagen.length} ${telDagen.length === 1 ? "dag" : "dagen"} met kassaverkoop${d.some((x) => x.dag === vandaag) && d.length > 1 ? ", vandaag nog niet meegeteld" : ""})` : `gemiddeld ${ikEuro(gem)} per dag`} · beste dag ${wd(besteDag.dag)} (${ikEuro(besteDag.totaal)})${vkFilterActief() ? " · alle producten, filters tellen hier niet mee" : ""}</span></div>
+        <span class="ik-uitleg">${metWinkel ? `gemiddeld ${ikEuro(gem)} per winkeldag (${telDagen.length} ${telDagen.length === 1 ? "dag" : "dagen"} met kassaverkoop${d.some((x) => x.dag === vandaag) && d.length > 1 ? ", vandaag nog niet meegeteld" : ""})` : `gemiddeld ${ikEuro(gem)} per dag`} · gemiddeld ${Math.round(klantenGem)} klanten per dag, ${ikEuro(perKlant)} per klant · beste dag ${wd(besteDag.dag)} (${ikEuro(besteDag.totaal)})${vkFilterActief() ? " · alle producten, filters tellen hier niet mee" : ""}</span></div>
       ${vk.kanaal === "alles" ? `<div class="vk-legenda ik-uitleg"><span><i class="vk-k-winkel"></i>Winkel (kassa)</span><span><i class="vk-k-web"></i>Webshop</span></div>` : ""}
       <div class="vk-dagen" role="img" aria-label="Omzet per dag">
-        ${d.map((x) => `<div class="vk-dag" title="${wd(x.dag)}: ${ikEuro(x.totaal)}${metWinkel && vk.kanaal === "alles" ? ` (winkel ${ikEuro(x.winkel)}, webshop ${ikEuro(x.web)})` : ""}">
+        ${d.map((x) => `<div class="vk-dag" title="${wd(x.dag)}: ${ikEuro(x.totaal)} · ${x.bonnen} klanten${metWinkel && vk.kanaal === "alles" ? ` (winkel ${ikEuro(x.winkel)}, webshop ${ikEuro(x.web)})` : ""}">
           <div class="vk-dag-staaf" style="height:${Math.max(2, Math.round(x.totaal / max * 100))}%">
             ${x.web ? `<i class="vk-k-web" style="flex:${x.web}"></i>` : ""}${x.winkel ? `<i class="vk-k-winkel" style="flex:${x.winkel}"></i>` : ""}
           </div>
@@ -3581,7 +3583,7 @@ function vkProductenHtml(gefilterd) {
     <div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
       <thead><tr>
         ${vkKop("naam", "Product", false)}${vkKop("inhoud", "Inhoud")}${vkKop("soort", "Soort", false)}${vkKop("leverancier", "Leverancier", false)}
-        ${vkKop("aantal", "Aantal")}${vkKop("bonnen", "Bonnen")}${vkKop("omzet", "Omzet")}${vk.kanaal === "alles" ? vkKop("omzet_web", "Webshop") : ""}${vkKop("omzet_ex", "Ex btw")}${vkKop("marge", "Marge")}${vkKop("margepct", "Marge %")}${vkKop("laatst", "Laatst")}
+        ${vkKop("aantal", "Aantal")}${vkKop("bonnen", "Klanten")}${vkKop("omzet", "Omzet")}${vk.kanaal === "alles" ? vkKop("omzet_web", "Webshop") : ""}${vkKop("omzet_ex", "Ex btw")}${vkKop("marge", "Marge")}${vkKop("margepct", "Marge %")}${vkKop("laatst", "Laatst")}
       </tr></thead>
       <tbody>${lijst.map((r) => {
         const m = vkMarge(r);

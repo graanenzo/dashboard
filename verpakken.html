@@ -593,7 +593,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 14:45";
+const VERSIE = "2026-12-10 15:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3820,10 +3820,14 @@ const wsZichtbaar = (p) => ws.concepten || p.status === "publish";
 
 // Webprijs omgerekend naar de eenheid van het artikel (bijv. zakje 500 g -> per kg).
 const wsWebPerEenheid = (p) => p.web_prijs == null ? null : Math.round(Number(p.web_prijs) / Number(p.aantal_per_stuk || 1) * 100) / 100;
-const wsVerschil = (p) => { const w = wsWebPerEenheid(p); return w == null || p.kassa_prijs == null ? null : Math.round((w - Number(p.kassa_prijs)) * 100) / 100; };
+// Geen verschil als de webprijs per verpakking gelijk is aan de kassaprijs maal het gewicht, afgerond op centen
+// (bijv. €29,99 per kg × 0,5 = €15,00 in de webshop).
+const wsVerschil = (p) => { const w = wsWebPerEenheid(p); if (w == null || p.kassa_prijs == null) return null;
+  if (Math.round(Number(p.web_prijs) * 100) === Math.round(Math.round(Number(p.kassa_prijs) * 100) * Number(p.aantal_per_stuk || 1) + 1e-9)) return 0;
+  return Math.round((w - Number(p.kassa_prijs)) * 100) / 100; };
 const wsAkkoord = (p) => p.akkoord_web != null && Number(p.akkoord_web) === Number(p.web_prijs) && Number(p.akkoord_kassa) === Number(p.kassa_prijs);
 // Prijs die de webshop per stuk zou moeten vragen: de kassaprijs (de goede prijs) maal het aantal per stuk.
-const wsDoel = (p) => p.kassa_prijs == null ? null : Math.round(Number(p.kassa_prijs) * Number(p.aantal_per_stuk || 1) * 100) / 100;
+const wsDoel = (p) => p.kassa_prijs == null ? null : Math.round(Math.round(Number(p.kassa_prijs) * 100) * Number(p.aantal_per_stuk || 1) + 1e-9) / 100;
 // In de webshop aangepast naar de huidige doelprijs. Komt er daarna nog een bestelling met de oude prijs, dan telt het niet.
 const wsAangepast = (p) => p.web_aangepast_prijs != null && Number(p.web_aangepast_prijs) === wsDoel(p)
   && (Number(p.web_prijs) === wsDoel(p) || !p.laatst || new Date(p.laatst) <= new Date(p.web_aangepast_op));
@@ -3881,7 +3885,7 @@ function wsLiveHtml() {
     <div class="ik-zoek" style="display:flex;gap:8px;align-items:center"><input id="wsZoek" placeholder="Zoek product, verpakking, categorie of PLU" value="${esc(ws.zoek)}" autocomplete="off">
       <button type="button" class="btn stil ar-klein" data-ws="live-kopie">Lijst kopiëren</button></div>
     ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel"><thead><tr><th>Product</th><th>Verpakking</th><th class="n">Webshop</th><th class="n">Kassa</th><th>Kassa-artikel</th><th>Voorraad</th><th></th></tr></thead><tbody>
-      ${lijst.map((g) => g.rijen.sort((a, b) => (vkGewicht(a.variant || "") ?? 1e9) - (vkGewicht(b.variant || "") ?? 1e9)).map((r, i) => { const doel = r.kassa_prijs != null ? Number(r.kassa_prijs) * Number(r.aantal_per_stuk || 1) : null;
+      ${lijst.map((g) => g.rijen.sort((a, b) => (vkGewicht(a.variant || "") ?? 1e9) - (vkGewicht(b.variant || "") ?? 1e9)).map((r, i) => { const doel = wsDoel(r);
         const af = doel != null && r.webshop_prijs != null && Math.abs(doel - Number(r.webshop_prijs)) >= 0.005;
         return `<tr${i ? ` style="border-top:0"` : ""}>
         <td>${i ? "" : `<b>${esc(g.naam)}</b>${g.categorie ? `<br><span class="ik-uitleg">${esc(g.categorie)}</span>` : ""}`}</td>

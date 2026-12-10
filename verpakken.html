@@ -593,7 +593,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 13:00";
+const VERSIE = "2026-12-10 13:15";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3698,6 +3698,20 @@ async function wsOphalen(stil) {
   ws.ophalen = false;
   await wsLaden();
 }
+// Prijs kan vanuit het dashboard in WooCommerce gezet worden (product staat in de catalogus, gewicht klopt).
+const wsKanSchrijven = (p) => !!p.woo_id && !p.los_van_catalogus && !wsGewichtVoorstel(p) && wsDoel(p) > 0;
+async function wsWebprijsZetten(p) {
+  const { data } = await sb.auth.getSession();
+  const r = await fetch(SUPABASE_URL + "/functions/v1/woocommerce-prijs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY, Authorization: "Bearer " + (data.session ? data.session.access_token : "") },
+    body: JSON.stringify({ woo_id: p.woo_id, prijs: wsDoel(p) }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.fout || "code " + r.status);
+  Object.assign(p, { web_prijs: j.prijs, webshop_prijs: j.prijs, normale_prijs: j.normale_prijs, actieprijs: j.actieprijs });
+  return j;
+}
 const wsZichtbaar = (p) => ws.concepten || p.status === "publish";
 
 // Webprijs omgerekend naar de eenheid van het artikel (bijv. zakje 500 g -> per kg).
@@ -3801,13 +3815,14 @@ function wsPrijzenHtml() {
   const gelijk = ws.prijzen.filter((p) => wsZichtbaar(p) && p.web_prijs != null && !wsVerschil(p)).length;
   ws.zichtbaar = lijst;
   return `
-    <p class="ik-uitleg" style="margin:0 0 10px">De kassaprijs is de goede prijs. <b>Nu in webshop</b> is de actuele prijs uit WooCommerce, <b>Moet worden</b> de prijs die je daar invult. Klik <b>Woo</b> om het product in WooCommerce te openen; na het aanpassen klik je <b>Webshop ophalen</b> en verdwijnt het uit de lijst. Klopt de koppeling niet, pas die dan aan bij Koppelingen. ${gelijk} gekoppelde producten hebben al dezelfde prijs.</p>
+    <p class="ik-uitleg" style="margin:0 0 10px">De kassaprijs is de goede prijs. <b>Nu in webshop</b> is de actuele prijs uit WooCommerce, <b>Moet worden</b> de prijs die je daar invult. Klik <b>Webshop → €</b> om de prijs direct in WooCommerce aan te passen (een actieprijs blijft staan), of <b>Woo</b> om het product in WooCommerce te openen. Klopt de koppeling niet, pas die dan aan bij Koppelingen. ${gelijk} gekoppelde producten hebben al dezelfde prijs.</p>
     <div class="ik-zoek">
       <input id="wsZoek" placeholder="Zoek product" value="${esc(ws.zoek)}" autocomplete="off">
       <nav class="tabs sm-tabs" style="padding:0">
         ${[["alle", "Alle"], ["duurder", "Web duurder"], ["goedkoper", "Web goedkoper"]].map(([id, l]) => `<button type="button" data-ws="richting" data-r="${id}" aria-pressed="${ws.richting === id}">${l}</button>`).join("")}
       </nav>
       ${lijst.length ? `<button type="button" class="btn stil ar-klein" data-ws="kopieer" title="Lijst met nieuwe webshopprijzen kopiëren">Lijst kopiëren</button>` : ""}
+      ${lijst.filter(wsKanSchrijven).length > 1 ? `<button type="button" class="btn ok ar-klein" data-ws="webprijs-alles">Alle ${lijst.filter(wsKanSchrijven).length} in webshop aanpassen</button>` : ""}
     </div>
     ${vk.artikelen && ws.wijzig ? `<datalist id="wsArtLijst">${vk.artikelen.map((a) => `<option value="${esc(vkOptie(a))}">`).join("")}</datalist>` : ""}
     ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
@@ -3819,7 +3834,7 @@ function wsPrijzenHtml() {
           : wsAkkoord(p) ? `<span class="ik-uitleg">✓ akkoord</span>`
           : wsNogOud(p) ? `<span class="ik-uitleg" style="color:#c0392b">na aanpassing toch oude prijs betaald</span><br>` : "";
         const knoppen = gv ? `<button type="button" class="btn ok ar-klein" data-ws="gewicht" data-g="${gv}" title="Webshop verkoopt zakjes: tel ${gv} kg per stuk">Zakje = ${String(gv).replace(".", ",")} kg</button>`
-          : "";
+          : wsKanSchrijven(p) ? `<button type="button" class="btn ok ar-klein" data-ws="webprijs" title="Prijs in WooCommerce aanpassen naar de kassaprijs">Webshop → ${ikEuro(doel)}</button>` : "";
         const woo = p.woo_id ? `<a class="btn ok ar-klein" href="${WS_ADMIN}${p.parent_id || p.woo_id}" target="_blank" rel="noopener" title="Product openen in WooCommerce">Woo ↗</a> ` : "";
         return `<tr data-k="${p.koppeling_id}">
           <td>${esc(p.web_naam)}${p.status && p.status !== "publish" ? ` <span class="ik-uitleg">(${esc(p.status)})</span>` : ""}${p.los_van_catalogus ? `<br><span class="ik-uitleg">niet gevonden in de webshop; laatst betaalde prijs</span>` : ""}</td>
@@ -3901,6 +3916,25 @@ $("webshop").addEventListener("click", async (e) => {
     const lijst = ws.prijzen.filter(wsGewichtVoorstel);
     for (const x of lijst) { const g = wsGewichtVoorstel(x); if (await wsBijwerken(x.koppeling_id, { aantal_per_stuk: g })) x.aantal_per_stuk = g; }
     melding(`Gewicht per zakje ingesteld bij ${lijst.length} koppeling${lijst.length === 1 ? "" : "en"}`); wsTekenen();
+  }
+  if (act === "webprijs" && p) {
+    const doel = wsDoel(p);
+    if (confirm(`Prijs van “${p.web_naam}” in de webshop van ${ikEuro(p.normale_prijs ?? p.web_prijs)} naar ${ikEuro(doel)}?${p.actieprijs != null ? `\n\nLet op: er staat een actieprijs van ${ikEuro(p.actieprijs)}. Die blijft staan; alleen de normale prijs verandert.` : ""}`)) {
+      try { await wsWebprijsZetten(p); melding(`${p.web_naam}: webshopprijs ${ikEuro(doel)}`); wsTekenen(); return; }
+      catch (err) { melding("Webshopprijs aanpassen lukte niet: " + (err.message || err), true); }
+    }
+  }
+  if (act === "webprijs-alles") {
+    const lijst = (ws.zichtbaar || []).filter(wsKanSchrijven);
+    if (confirm(`De prijs van ${lijst.length} producten in de webshop gelijkzetten aan de kassaprijs?\n\n${lijst.slice(0, 15).map((x) => `${x.web_naam}: ${ikEuro(x.web_prijs)} → ${ikEuro(wsDoel(x))}`).join("\n")}${lijst.length > 15 ? `\n… en ${lijst.length - 15} meer` : ""}`)) {
+      let ok = 0; const mis = [];
+      for (const x of lijst) {
+        b.textContent = `Bezig… ${ok + mis.length + 1}/${lijst.length}`;
+        try { await wsWebprijsZetten(x); ok++; } catch (err) { mis.push(x.web_naam); }
+      }
+      melding(`${ok} webshopprijzen aangepast${mis.length ? `; niet gelukt: ${mis.join(", ")}` : ""}`, mis.length > 0);
+      wsTekenen(); return;
+    }
   }
   if (act === "aangepast" && p) {
     const doel = wsDoel(p), nu = new Date().toISOString();

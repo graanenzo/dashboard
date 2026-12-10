@@ -593,7 +593,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 14:15";
+const VERSIE = "2026-12-10 14:30";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3839,16 +3839,53 @@ function wsTekenen() {
   const gewicht = ws.prijzen.filter(wsGewichtVoorstel).length;
   const ongekoppeld = ws.ongekoppeld.filter(wsZichtbaar).length;
   const tabs = `<nav class="tabs sm-tabs" style="padding-top:0">
-    ${[["overzicht", "Overzicht"], ["prijzen", `Prijsverschillen${open ? ` (${open})` : ""}`], ["koppelingen", `Koppelingen${ongekoppeld ? ` (${ongekoppeld} open)` : ""}`], ["nieuw", `Nieuw uit label-app${ws.labelNieuw ? ` (${ws.labelNieuw.length})` : ""}`]]
+    ${[["overzicht", "Overzicht"], ["live", `Live in webshop (${wsLiveGroepen().length})`], ["prijzen", `Prijsverschillen${open ? ` (${open})` : ""}`], ["koppelingen", `Koppelingen${ongekoppeld ? ` (${ongekoppeld} open)` : ""}`], ["nieuw", `Nieuw uit label-app${ws.labelNieuw ? ` (${ws.labelNieuw.length})` : ""}`]]
       .map(([id, l]) => `<button type="button" data-ws="tab" data-t="${id}" aria-pressed="${ws.tab === id}">${l}</button>`).join("")}
     <span style="margin-left:auto" class="ik-uitleg">${ws.ophalen ? "Webshop wordt opgehaald…" : ws.sync && ws.sync.laatst ? `Webshop opgehaald ${new Date(ws.sync.laatst).toLocaleString("nl-NL", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</span>
     <button type="button" class="btn stil" data-ws="ophalen" ${ws.ophalen ? "disabled" : ""} title="Alle producten en prijzen opnieuw uit WooCommerce halen">⟳ Webshop ophalen</button>
   </nav>
   ${ws.sync && ws.sync.fout ? `<p class="ik-uitleg" style="color:#c0392b">Laatste ophaling mislukt: ${esc(ws.sync.fout)}</p>` : ""}
-  ${ws.tab !== "overzicht" && ws.tab !== "nieuw" ? `<label class="ar-check" style="display:inline-flex;margin:0 0 8px"><input type="checkbox" id="wsConcepten" ${ws.concepten ? "checked" : ""}> Ook concept- en privéproducten uit de webshop</label>` : ""}`;
-  let inhoud = ws.tab === "prijzen" ? wsPrijzenHtml() : ws.tab === "koppelingen" ? wsKoppelingenHtml() : ws.tab === "nieuw" ? wsNieuwHtml() : wsOverzichtHtml();
+  ${ws.tab !== "overzicht" && ws.tab !== "nieuw" && ws.tab !== "live" ? `<label class="ar-check" style="display:inline-flex;margin:0 0 8px"><input type="checkbox" id="wsConcepten" ${ws.concepten ? "checked" : ""}> Ook concept- en privéproducten uit de webshop</label>` : ""}`;
+  let inhoud = ws.tab === "live" ? wsLiveHtml() : ws.tab === "prijzen" ? wsPrijzenHtml() : ws.tab === "koppelingen" ? wsKoppelingenHtml() : ws.tab === "nieuw" ? wsNieuwHtml() : wsOverzichtHtml();
   if (gewicht && ws.tab !== "koppelingen") inhoud = `<p class="ik-uitleg" style="margin:0 0 10px">⚠ ${gewicht} gekoppelde zakje${gewicht === 1 ? "" : "s"} van een los-per-kg-artikel tell${gewicht === 1 ? "t" : "en"} nog als 1 kg. <button type="button" class="btn ok ar-klein" data-ws="gewicht-alles">Gewicht per zakje instellen</button></p>` + inhoud;
   el.innerHTML = tabs + inhoud;
+}
+
+// Alle producten die nu gepubliceerd zijn, per product met de varianten eronder
+function wsLiveGroepen() {
+  const per = new Map();
+  for (const c of ws.cat || []) {
+    if (c.status !== "publish") continue;
+    const k = c.parent_id || c.woo_id;
+    if (!per.has(k)) per.set(k, { id: k, naam: c.product_naam || c.naam, categorie: c.categorieen, url: c.url ? String(c.url).split("?")[0] : null, rijen: [] });
+    per.get(k).rijen.push(c);
+  }
+  return [...per.values()].sort((a, b) => String(a.naam).localeCompare(String(b.naam), "nl"));
+}
+function wsLiveHtml() {
+  const q = arNorm(ws.zoek).split(" ").filter(Boolean);
+  const alle = wsLiveGroepen();
+  const lijst = alle.filter((g) => !q.length || q.every((w) => arNorm(`${g.naam} ${g.categorie ?? ""} ${g.rijen.map((r) => `${r.variant ?? ""} ${r.artikel ?? ""} ${r.plu ?? ""}`).join(" ")}`).includes(w)));
+  const nVar = alle.reduce((n, g) => n + g.rijen.length, 0);
+  const zonder = alle.reduce((n, g) => n + g.rijen.filter((r) => r.webshop_prijs == null).length, 0);
+  const ongek = alle.reduce((n, g) => n + g.rijen.filter((r) => !r.koppeling_id).length, 0);
+  const uit = alle.reduce((n, g) => n + g.rijen.filter((r) => r.voorraad_status && r.voorraad_status !== "instock").length, 0);
+  ws.liveZichtbaar = lijst;
+  return `<p class="ik-uitleg" style="margin:0 0 10px">${alle.length} producten online, samen ${nVar} keuzes (verpakkingen)${zonder ? ` · <b>${zonder}</b> zonder prijs` : ""}${uit ? ` · ${uit} niet op voorraad` : ""}${ongek ? ` · ${ongek} niet gekoppeld aan de kassa` : ""}.</p>
+    <div class="ik-zoek" style="display:flex;gap:8px;align-items:center"><input id="wsZoek" placeholder="Zoek product, verpakking, categorie of PLU" value="${esc(ws.zoek)}" autocomplete="off">
+      <button type="button" class="btn stil ar-klein" data-ws="live-kopie">Lijst kopiëren</button></div>
+    ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel"><thead><tr><th>Product</th><th>Verpakking</th><th class="n">Webshop</th><th class="n">Kassa</th><th>Kassa-artikel</th><th>Voorraad</th><th></th></tr></thead><tbody>
+      ${lijst.map((g) => g.rijen.sort((a, b) => (vkGewicht(a.variant || "") ?? 1e9) - (vkGewicht(b.variant || "") ?? 1e9)).map((r, i) => { const doel = r.kassa_prijs != null ? Number(r.kassa_prijs) * Number(r.aantal_per_stuk || 1) : null;
+        const af = doel != null && r.webshop_prijs != null && Math.abs(doel - Number(r.webshop_prijs)) >= 0.005;
+        return `<tr${i ? ` style="border-top:0"` : ""}>
+        <td>${i ? "" : `<b>${esc(g.naam)}</b>${g.categorie ? `<br><span class="ik-uitleg">${esc(g.categorie)}</span>` : ""}`}</td>
+        <td>${esc(r.variant || "–")}</td>
+        <td class="n">${r.webshop_prijs != null ? ikEuro(r.webshop_prijs) : `<span style="color:#c0392b">geen prijs</span>`}${r.actieprijs != null ? `<br><span class="ik-uitleg">actie</span>` : ""}</td>
+        <td class="n">${doel != null ? `<span${af ? ` style="color:#c0392b" title="Wijkt af van de webshopprijs"` : ""}>${ikEuro(doel)}</span>` : "–"}</td>
+        <td>${r.koppeling_id ? `${esc(r.artikel || "")}${r.plu != null ? ` <span class="ik-uitleg">${r.plu}</span>` : ""}${Number(r.aantal_per_stuk || 1) !== 1 ? ` <span class="ik-uitleg">× ${String(r.aantal_per_stuk).replace(".", ",")}</span>` : ""}` : `<span class="ik-uitleg">niet gekoppeld</span>`}</td>
+        <td>${r.voorraad_status === "instock" || !r.voorraad_status ? "op voorraad" : r.voorraad_status === "outofstock" ? `<span style="color:#c0392b">uitverkocht</span>` : esc(r.voorraad_status)}${r.voorraad != null ? ` (${r.voorraad})` : ""}</td>
+        <td style="white-space:nowrap">${i ? "" : `${g.url ? `<a class="btn stil ar-klein" href="${esc(g.url)}" target="_blank" rel="noopener">Bekijk ↗</a> ` : ""}<a class="btn stil ar-klein" href="${WS_ADMIN}${g.id}" target="_blank" rel="noopener">Woo ↗</a>`}</td></tr>`; }).join("")).join("")}
+    </tbody></table></div>` : `<div class="leeg"><strong>Geen producten gevonden</strong></div>`}`;
 }
 
 function wsOverzichtHtml() {
@@ -3991,6 +4028,12 @@ $("webshop").addEventListener("click", async (e) => {
   const act = b.dataset.ws, tr = b.closest("tr");
   const p = tr && tr.dataset.k ? ws.prijzen.find((x) => x.koppeling_id === tr.dataset.k) : null;
   if (act === "tab") { ws.tab = b.dataset.t; ws.zoek = ""; wsTekenen(); return; }
+  if (act === "live-kopie") {
+    const regels = ["Product\tVerpakking\tWebshopprijs\tKassa-artikel\tVoorraad"];
+    for (const g of ws.liveZichtbaar || []) for (const r of g.rijen) regels.push([g.naam, r.variant || "", r.webshop_prijs != null ? Number(r.webshop_prijs).toFixed(2).replace(".", ",") : "", r.artikel || "", r.voorraad_status || ""].join("\t"));
+    try { await navigator.clipboard.writeText(regels.join("\n")); melding(`${regels.length - 1} regels gekopieerd`); } catch { melding("Kopiëren lukte niet", true); }
+    return;
+  }
   if (act === "periode") { ws.periode = b.dataset.p; await wsLaden(); return; }
   if (act === "herladen") { await wsLaden(); return; }
   if (act === "ophalen") { await wsOphalen(false); return; }

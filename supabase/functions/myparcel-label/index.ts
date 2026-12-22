@@ -181,7 +181,12 @@ Deno.serve(async (req) => {
     const bezorg = BEZORGSOORT[String(opties.deliveryType ?? "standard").toLowerCase()] ?? 2;
     const so = opties.shipmentOptions ?? {};
     const gewichtKg = Number(mp.extra?.weight ?? 0);
-    const gram = gewichtKg > 0 ? Math.max(1, Math.round(gewichtKg < 50 ? gewichtKg * 1000 : gewichtKg)) : undefined;
+    // Aantal pakketten: uit het aantal labels dat de webshop meegeeft, of uit de verzendmethode ("Verzendkosten (2 pakketten)")
+    const uitMethode = Number((String(best.verzendmethode ?? "").match(/(\d+)\s*pakket/i) || [])[1]) || 1;
+    const collo = Math.min(Math.max(uitMethode, Number(mp.extra?.collo_amount) || 1, 1), 4);
+    const totaalGram = gewichtKg > 0 ? Math.max(1, Math.round(gewichtKg < 50 ? gewichtKg * 1000 : gewichtKg)) : undefined;
+    // Bij meerdere pakketten krijgt elk pakket een deel van het gewicht
+    const gram = totaalGram ? Math.max(1, Math.round(totaalGram / collo)) : undefined;
 
     const zending: Record<string, unknown> = {
       reference_identifier: ordernummer,
@@ -209,6 +214,8 @@ Deno.serve(async (req) => {
         label_description: `#${ordernummer}`,
       },
       ...(gram ? { physical_properties: { weight: gram } } : {}),
+      // Meerdere pakketten (multicollo): de extra pakketten worden als secondary_shipments meegestuurd
+      ...(collo > 1 ? { secondary_shipments: Array.from({ length: collo - 1 }, () => (gram ? { physical_properties: { weight: gram } } : {})) } : {}),
     };
     // Koppelt de zending aan de order in MyParcel; zonder open order blijft het een losse zending
     if (order?.status === "open" && order.order_lines?.length) {

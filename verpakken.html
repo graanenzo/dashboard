@@ -96,6 +96,8 @@ nav.tabs button[aria-pressed="true"] .n { background: var(--graan); color: #2b20
 .notitie { margin: 0 16px 10px; padding: 10px 12px; background: var(--warn-soft); color: var(--ink); border-left: 4px solid var(--warn); border-radius: 6px; font-size: 1rem; white-space: pre-line; overflow-wrap: anywhere; }
 .notitie b { display: block; color: var(--warn); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; }
 .chip.opmerking { background: var(--warn); color: #fff; }
+.chip.pakketten { background: #b00020; color: #fff; font-size: 0.85rem; }
+.pakketwaarschuwing { margin: 0 16px 10px; padding: 10px 12px; background: #fdecea; color: #7a0014; border-left: 4px solid #b00020; border-radius: 6px; font-size: 1rem; font-weight: 700; }
 ul.regels { list-style: none; margin: 0; padding: 6px 0; border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); }
 ul.regels li { display: grid; grid-template-columns: 3.4ch 1fr; gap: 10px; align-items: start; padding: 7px 16px; }
 .aantal { font-family: var(--font-mono); font-weight: 500; font-size: 1.1rem; text-align: right; font-variant-numeric: tabular-nums; }
@@ -329,6 +331,9 @@ ul.regels.ob-regels li { grid-template-columns: 24px 3.4ch 1fr; padding: 5px 16p
   #pakbon .n { text-align: right; width: 4em; font-variant-numeric: tabular-nums; }
   #pakbon tfoot td { border-top: 1.5pt solid #000; border-bottom: 0; font-weight: 700; }
   #pakbon .pb-voet { margin-top: 18pt; font-size: 9pt; color: #444; }
+  #pakbon .pb-pakketten { margin-top: 12pt; padding: 8pt 10pt; border: 2pt solid #000; font-size: 13pt; font-weight: 700; }
+  #pakbon .pb-kopie, #pakbon .pb-kopie * { color: #9a9a9a !important; border-color: #bdbdbd !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #pakbon .pb-kopie .pb-pakketten { font-weight: 600; }
   #pakbon .pb-pagina { break-after: page; }
   #pakbon .pb-pagina:last-child { break-after: auto; }
 }
@@ -682,6 +687,13 @@ function dagKop(sleutel) {
   return label;
 }
 
+// Aantal pakketten: uit MyParcel (aantal labels) of uit de gekozen verzendmethode ("Verzendkosten (2 pakketten)")
+function aantalPakketten(b) {
+  const uitMethode = Number((String(b.verzendmethode || "").match(/(\d+)\s*pakket/i) || [])[1]) || 1;
+  const uitLabels = Number(b.myparcel && b.myparcel.extra && b.myparcel.extra.collo_amount) || 1;
+  return Math.max(uitMethode, uitLabels, 1);
+}
+
 function adresTekst(b) {
   return [b.verzend_naam, b.verzend_bedrijf, b.verzend_adres, [b.verzend_postcode, b.verzend_plaats].filter(Boolean).join(" "), b.verzend_land]
     .filter(Boolean).join("\n");
@@ -795,7 +807,7 @@ function bon(b) {
   return `<article class="bon ${klaar ? "s-verpakt" : "s-nieuw"} ${geselecteerd.has(b.id) ? "gekozen" : ""}">
     <div class="bon-head">
       <span class="nr"><label class="kies"><input type="checkbox" data-kies="${b.id}" aria-label="Selecteer bestelling ${esc(b.ordernummer)}" ${geselecteerd.has(b.id) ? "checked" : ""}></label>#${esc(b.ordernummer)}${tijd(b) ? `<span class="tijd">${tijd(b)}</span>` : ""}</span>
-      <span class="when">${b.klantnotitie ? `<span class="chip opmerking">Opmerking</span> ` : ""}${isAfhalen(b) ? `<span class="chip afhalen">Afhalen</span>` : ""}</span>
+      <span class="when">${aantalPakketten(b) > 1 ? `<span class="chip pakketten">${aantalPakketten(b)} pakketten</span> ` : ""}${b.klantnotitie ? `<span class="chip opmerking">Opmerking</span> ` : ""}${isAfhalen(b) ? `<span class="chip afhalen">Afhalen</span>` : ""}</span>
       <span class="naam">${esc(b.verzend_naam || b.klantnaam || "Onbekende klant")}</span>
     </div>
     <div class="printstatus">
@@ -803,6 +815,7 @@ function bon(b) {
       <span class="ps ${b.pakbon_geprint_op ? "ja" : ""}">${b.pakbon_geprint_op ? "✓ Pakbon geprint " + geprintTekst(b.pakbon_geprint_op) : "Pakbon nog niet geprint"}</span>
       ${b.barcode ? `<span class="ps ja" title="Aangemeld bij PostNL">✓ Aangemeld · <span class="mono">${esc(b.barcode)}</span></span>` : ""}
     </div>
+    ${!isAfhalen(b) && aantalPakketten(b) > 1 ? `<div class="pakketwaarschuwing">Let op: verzenden in ${aantalPakketten(b)} pakketten (maximaal 22 kg per pakket). Er komen ${aantalPakketten(b)} labels.</div>` : ""}
     ${b.klantnotitie ? `<div class="notitie"><b>Opmerking klant</b>${esc(b.klantnotitie)}</div>` : ""}
     <ul class="regels">
       ${regels.map((r) => `<li><span class="aantal">${r.aantal}×</span><span class="prod">${esc(r.product)}</span></li>`).join("")}
@@ -850,11 +863,23 @@ logoVooraf.src = LOGO;
 function pakbonHtml(b) {
   const totaalStuks = b.bestelregels.reduce((n, r) => n + (Number(r.aantal) || 0), 0);
   const datum = b.besteld_op ? new Date(b.besteld_op + "T12:00:00").toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" }) : "";
-  return `<div class="pb-pagina">
+  const n = isAfhalen(b) ? 1 : aantalPakketten(b);
+  // Bij meerdere pakketten drukken we de pakbon vaker af: pakbon 1 gewoon, de rest in grijs (niet nogmaals inpakken)
+  return Array.from({ length: n }, (_, i) => {
+    const nr = i + 1;
+    const kopie = nr > 1;
+    const titel = n > 1 ? `Pakbon ${nr} van ${n}` : "Pakbon";
+    const blok = n > 1
+      ? `<div class="pb-pakketten">${kopie
+          ? `Pakbon ${nr} van ${n}: kopie voor pakket ${nr}. Deze bestelling is al ingepakt met pakbon 1, niet nogmaals inpakken.`
+          : `Let op: deze bestelling gaat in ${n} pakketten (maximaal 22 kg per pakket). Verdeel de producten over ${n} dozen.`}</div>`
+      : "";
+    return `<div class="pb-pagina ${kopie ? "pb-kopie" : ""}">
     <div class="pb-kop">
       ${LOGO ? `<img class="pb-logo" src="${LOGO}" alt="Graan &amp; Zo">` : `<div class="pb-merk">Graan &amp; Zo</div>`}
-      <div class="pb-titel"><h1>Pakbon</h1><div>Bestelling #${esc(b.ordernummer)}</div><div>${datum} ${tijd(b)}</div></div>
+      <div class="pb-titel"><h1>${titel}</h1><div>Bestelling #${esc(b.ordernummer)}</div><div>${datum} ${tijd(b)}</div></div>
     </div>
+    ${blok}
     <div class="pb-adres"><strong>${isAfhalen(b) ? "Afhalen door" : "Verzenden naar"}</strong><br>${esc(adresTekst(b) || b.klantnaam).replace(/\n/g, "<br>")}</div>
     ${b.klantnotitie ? `<div class="pb-notitie"><strong>Opmerking klant</strong><br>${esc(b.klantnotitie).replace(/\n/g, "<br>")}</div>` : ""}
     <table>
@@ -864,6 +889,7 @@ function pakbonHtml(b) {
     </table>
     ${b.verpakt_door ? `<p class="pb-voet">Ingepakt door ${esc(b.verpakt_door)}</p>` : ""}
   </div>`;
+  }).join("");
 }
 
 function printPakbonnen(lijst) {

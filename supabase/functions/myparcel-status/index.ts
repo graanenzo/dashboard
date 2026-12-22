@@ -11,6 +11,9 @@ const MARGE_MS = 3 * 3600000; // MyParcel geeft lokale tijd zonder tijdzone
 const ONDERWEG = new Set([3, 4, 5, 6, 7, 8, 9, 10, 11, 19, 32, 33, 34, 35, 36, 37, 38]);
 const ONGELDIG = new Set([13, 16, 17]); // gecrediteerd, verlopen, geannuleerd
 
+const EINDSTATUS = new Set([7, 9, 11, 36, 38]); // bezorgd of opgehaald: verandert niet meer
+const VOLG_DAGEN = 8; // het dashboard toont verzonden pakketten 7 dagen
+
 type Rec = Record<string, any>;
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -35,6 +38,35 @@ async function haalZendingen(vanaf: Date, key: string) {
   throw new Error("Te veel zendingen om op te halen");
 }
 
+// Werkt de pakketstatus bij van bestellingen die al verzonden zijn
+async function volgVerzonden(sb: any, key: string, proef: boolean) {
+  const sinds = new Date(Date.now() - VOLG_DAGEN * DAG_MS).toISOString();
+  const { data, error } = await sb.from("bestellingen")
+    .select("id, ordernummer, myparcel_zending_id, myparcel_status")
+    .eq("status", "verzonden").gte("verzonden_op", sinds).gt("myparcel_zending_id", 0);
+  if (error) throw new Error(error.message);
+  const volgen = ((data ?? []) as Rec[]).filter((b) => !EINDSTATUS.has(Number(b.myparcel_status)));
+  let bijgewerkt = 0;
+  for (let i = 0; i < volgen.length; i += 30) {
+    const deel = volgen.slice(i, i + 30);
+    const r = await fetch(`${MP}/shipments/${deel.map((b) => b.myparcel_zending_id).join(";")}`, {
+      headers: { Authorization: "basic " + btoa(key), "User-Agent": "GraanEnZo-Verpakken/1.0", Accept: "application/json;charset=utf-8" },
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!r.ok) throw new Error(`MyParcel gaf code ${r.status}`);
+    const d = await r.json();
+    const opId = new Map(((d?.data?.shipments ?? []) as Rec[]).map((z) => [Number(z.id), Number(z.status)]));
+    for (const b of deel) {
+      const status = opId.get(Number(b.myparcel_zending_id));
+      if (!status || status === Number(b.myparcel_status) || proef) continue;
+      const { error: fout } = await sb.from("bestellingen")
+        .update({ myparcel_status: status, myparcel_status_op: new Date().toISOString() }).eq("id", b.id);
+      if (fout) console.log("status opslaan mislukt", b.ordernummer, fout.message); else bijgewerkt++;
+    }
+  }
+  return { gevolgd: volgen.length, bijgewerkt };
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json(405, { fout: "Alleen POST" });
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -45,13 +77,18 @@ Deno.serve(async (req) => {
   const key = Deno.env.get("MYPARCEL_API_KEY");
   if (!key) return json(500, { fout: "MYPARCEL_API_KEY ontbreekt" });
 
+  // Een fout hier mag het afmelden van open bestellingen niet tegenhouden
+  let gevolgd: Rec;
+  try { gevolgd = await volgVerzonden(sb, key, proef); }
+  catch (e) { console.log("volgen mislukt", String(e)); gevolgd = { fout: String((e as Error).message ?? e) }; }
+
   const grens = new Date(Date.now() - MAX_LEEFTIJD_DAGEN * DAG_MS).toISOString().slice(0, 10);
   const { data: rijen, error } = await sb.from("bestellingen")
     .select("id, ordernummer, status, besteld_om, besteld_op, created_at, verzend_postcode, verzend_naam, verzend_bedrijf, verzendmethode, myparcel_zending_id, myparcel_status, barcode")
     .in("status", ["nieuw", "bezig", "verpakt"]).gte("besteld_op", grens);
   if (error) return json(500, { fout: error.message });
   const open = (rijen ?? []).filter((b: Rec) => !/afhal/i.test(String(b.verzendmethode ?? "")));
-  if (!open.length) return json(200, { gecontroleerd: 0 });
+  if (!open.length) return json(200, { gecontroleerd: 0, verzonden_pakketten: gevolgd });
 
   const start = (b: Rec) => Date.parse(b.besteld_om ?? `${b.besteld_op ?? String(b.created_at).slice(0, 10)}T00:00:00Z`);
   const oudste = new Date(Math.min(...open.map(start)) - DAG_MS);
@@ -115,5 +152,5 @@ Deno.serve(async (req) => {
     const { error: fout } = await sb.from("bestellingen").update(patch).eq("id", b.id);
     if (fout) { console.log("opslaan mislukt", b.ordernummer, fout.message); mislukt.push(String(b.ordernummer)); } else bijgewerkt++;
   }
-  return json(mislukt.length ? 502 : 200, { proef, zendingen: zendingen.length, gecontroleerd: open.length, gekoppeld: gekoppeld.size, bijgewerkt, verzonden, mislukt, uitslag });
+  return json(mislukt.length ? 502 : 200, { proef, zendingen: zendingen.length, gecontroleerd: open.length, gekoppeld: gekoppeld.size, bijgewerkt, verzonden, mislukt, uitslag, verzonden_pakketten: gevolgd });
 });

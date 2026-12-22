@@ -311,6 +311,17 @@ ul.regels.ob-regels li { grid-template-columns: 24px 3.4ch 1fr; padding: 5px 16p
 .kies { display: inline-flex; vertical-align: -5px; margin-right: 10px; padding: 2px; cursor: pointer; }
 .bon.gekozen { outline: 2px solid var(--ok); outline-offset: -1px; }
 
+/* Verzonden: een regel per pakket */
+.vz-wrap { overflow-x: auto; background: var(--paper); border: 1.5px solid var(--line); border-radius: 10px; }
+table.vz { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.vz th, .vz td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.vz th { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.vz tr:last-child td { border-bottom: 0; }
+.vz a { color: var(--ink); }
+.vz-kort { white-space: nowrap; }
+.vz-leeg { color: var(--muted); font-style: italic; }
+.ps.let { background: var(--warn-soft); color: var(--warn); }
+
 /* Pakbon printen */
 #pakbon { display: none; }
 @media print {
@@ -628,7 +639,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-10 16:00";
+const VERSIE = "2026-12-22 15:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -649,11 +660,14 @@ const KLAAR_ZICHTBAAR_UREN = 24;
 const TABS = [
   { id: "open", label: "Te doen" },
   { id: "verpakt", label: "Klaar voor verzending" },
+  { id: "verzonden", label: "Verzonden" },
 ];
+const VERZONDEN_DAGEN = 7;
 
 let bestellingen = [];
+let verzondenLijst = [];
 let actieveTab = "open";
-try { actieveTab = localStorage.getItem("gz-tab") === "verpakt" ? "verpakt" : "open"; } catch (e) {}
+try { const t = localStorage.getItem("gz-tab"); if (TABS.some((x) => x.id === t)) actieveTab = t; } catch (e) {}
 let kanaal = null;
 const geselecteerd = new Set();
 let zichtbaar = [];
@@ -717,6 +731,16 @@ async function laden() {
     .order("ordernummer", { ascending: true });
   if (error) { melding("Bestellingen laden lukte niet: " + error.message, true); return; }
   bestellingen = data.map((b) => ({ ...b, bestelregels: (b.bestelregels || []).sort((x, y) => x.created_at.localeCompare(y.created_at)) }));
+  const sinds = new Date(Date.now() - VERZONDEN_DAGEN * 86400000).toISOString();
+  const verz = await sb
+    .from("bestellingen")
+    .select("id, ordernummer, verzonden_op, verpakt_op, verpakt_door, klantnaam, verzend_naam, verzend_bedrijf, verzend_adres, verzend_postcode, verzend_plaats, verzend_land, barcode, myparcel_status, myparcel_status_op")
+    .eq("status", "verzonden")
+    .gte("verzonden_op", sinds)
+    .order("verzonden_op", { ascending: false })
+    .order("ordernummer", { ascending: false });
+  if (verz.error) melding("Verzonden bestellingen laden lukte niet: " + verz.error.message, true);
+  else verzondenLijst = verz.data;
   tekenen();
 }
 
@@ -725,10 +749,18 @@ function tekenen() {
   tegelsTekenen();
   const open = bestellingen.filter(isOpen);
   const klaar = bestellingen.filter(isRecentKlaar);
-  const aantallen = { open: open.length, verpakt: klaar.length };
+  const aantallen = { open: open.length, verpakt: klaar.length, verzonden: verzondenLijst.length };
   $("tabs").innerHTML = TABS.map((t) =>
     `<button type="button" data-tab="${t.id}" aria-pressed="${t.id === actieveTab}">${t.label}<span class="n">${aantallen[t.id]}</span></button>`
   ).join("");
+
+  if (actieveTab === "verzonden") {
+    zichtbaar = [];
+    geselecteerd.clear();
+    selectieBalk();
+    $("lijst").innerHTML = verzondenTabel();
+    return;
+  }
 
   const lijst = actieveTab === "verpakt" ? klaar : open;
   zichtbaar = lijst;
@@ -753,6 +785,39 @@ function tekenen() {
       <h2 class="dagkop">${dagKop(dag)}<span class="telling">${items.length} ${items.length === 1 ? "bestelling" : "bestellingen"}</span></h2>
       <div class="grid">${items.map(bon).join("")}</div>
     </section>`).join("");
+}
+
+// Pakketstatus zoals MyParcel die doorgeeft; 32-38 zijn dezelfde standen van een ouder pakket
+const PAKKETSTATUS = { 1: "Nog niet aangemeld", 2: "Aangemeld", 3: "Bij de vervoerder", 4: "In sortering", 5: "Onderweg naar klant", 6: "Bij de douane",
+  7: "Bezorgd", 8: "Ligt op afhaalpunt", 9: "Afgehaald", 10: "Retour: ligt klaar", 11: "Retour opgehaald" };
+function pakketStatus(b) {
+  let code = Number(b.myparcel_status);
+  if (code >= 32 && code <= 38) code -= 29;
+  const soort = [7, 9].includes(code) ? "ja" : [8, 10, 11].includes(code) ? "let" : "";
+  return `<span class="ps ${soort}"${b.myparcel_status_op ? ` title="Sinds ${esc(geprintTekst(b.myparcel_status_op))}"` : ""}>${PAKKETSTATUS[code] || "Onbekend"}</span>`;
+}
+function volgLink(b) {
+  if (!b.barcode) return "";
+  const land = String(b.verzend_land || "NL").trim();
+  const code = /^(nl|nederland)?$/i.test(land) ? "NL" : /^(be|belgi)/i.test(land) ? "BE" : "";
+  const pc = String(b.verzend_postcode || "").replace(/\s+/g, "");
+  if (!code || !pc || !/^3S/i.test(b.barcode)) return `<span class="mono">${esc(b.barcode)}</span>`;
+  return `<a class="mono" href="https://jouw.postnl.nl/track-and-trace/${encodeURIComponent(b.barcode)}-${code}-${encodeURIComponent(pc)}" target="_blank" rel="noopener">${esc(b.barcode)}</a>`;
+}
+function verzondenTabel() {
+  if (!verzondenLijst.length) return `<div class="leeg"><strong>Niets verzonden</strong>Hier staan de pakketten van de afgelopen ${VERZONDEN_DAGEN} dagen.</div>`;
+  const dag = (t) => new Date(t).toLocaleDateString("nl-NL", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/Amsterdam" });
+  return `<div class="vz-wrap"><table class="vz">
+    <thead><tr><th>Verzonden</th><th>Bestelling</th><th>Naam</th><th>Adres</th><th>Ingepakt door</th><th>Pakketstatus</th></tr></thead>
+    <tbody>${verzondenLijst.map((b) => `<tr>
+      <td class="vz-kort">${esc(dag(b.verzonden_op))}</td>
+      <td class="mono">#${esc(b.ordernummer)}</td>
+      <td><b>${esc(b.verzend_naam || b.klantnaam || "Onbekende klant")}</b>${b.verzend_bedrijf ? `<br>${esc(b.verzend_bedrijf)}` : ""}</td>
+      <td>${esc(b.verzend_adres || "")}<br>${esc([b.verzend_postcode, b.verzend_plaats].filter(Boolean).join(" "))}</td>
+      <td>${b.verpakt_door ? `<b>${esc(b.verpakt_door)}</b>` : `<span class="vz-leeg">niet ingevuld</span>`}</td>
+      <td>${pakketStatus(b)}<br>${volgLink(b)}</td>
+    </tr>`).join("")}</tbody>
+  </table></div>`;
 }
 
 const gekozenLijst = () => zichtbaar.filter((b) => geselecteerd.has(b.id));

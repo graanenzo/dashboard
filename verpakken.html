@@ -466,6 +466,15 @@ main.wrap:has(#artikelen:not([hidden])) { max-width: none; }
 .ar-recept table th.n { text-align: right; }
 .ar-recept tfoot td { font-weight: 700; }
 .ar-tabel tr.ar-nieuw { background: var(--graan-soft); }
+.wp { background: var(--paper); border: 1.5px solid var(--line); border-left: 5px solid var(--graan); border-radius: 8px; padding: 10px 14px; margin: 16px 0; }
+.wp .btn { flex: none; }
+.wp.let-op { border-left-color: var(--warn); }
+.wp-kop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.wp-kop strong { flex: 1 1 14rem; }
+.wp ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 40vh; overflow: auto; }
+.wp li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 0; border-top: 1px solid var(--line); }
+.wp li > span:first-child { flex: 1 1 14rem; }
+.wp .fout { color: var(--warn); }
 .ar-klein { padding: 4px 8px; font-size: 0.8rem; }
 .ar-select { font: inherit; padding: 9px 10px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); }
 .ar-check { display: inline-flex; gap: 6px; align-items: center; font-weight: 700; font-size: 0.9rem; }
@@ -569,6 +578,7 @@ main.wrap:has(#artikelen:not([hidden])) { max-width: none; }
     </div>
   </header>
   <main class="wrap">
+    <section id="wpMeldingen" class="wp" aria-label="Webshopprijzen" hidden></section>
     <section id="home" aria-label="Onderdelen">
       <h1 class="afdelingkop" id="afdelingKop">Magazijn</h1>
       <section class="overdracht" aria-labelledby="odKop">
@@ -711,7 +721,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-23 16:40";
+const VERSIE = "2026-12-23 17:30";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -750,13 +760,13 @@ let labelFouten = [];
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-function melding(tekst, fout = false) {
+function melding(tekst, fout = false, ms = fout ? 6000 : 2500) {
   const el = $("melding");
   el.textContent = tekst;
   el.className = "melding" + (fout ? " fout" : "");
   el.hidden = false;
   clearTimeout(melding.t);
-  melding.t = setTimeout(() => (el.hidden = true), fout ? 6000 : 2500);
+  melding.t = setTimeout(() => (el.hidden = true), ms);
 }
 
 function dagSleutel(b) {
@@ -2282,6 +2292,7 @@ async function toonApp(sessie) {
   takenLaden();
   mepLaden();
   obLaden();
+  wpLaden();
   await laden();
   luisteren();
 }
@@ -2320,7 +2331,7 @@ $("loginForm").addEventListener("submit", async (e) => {
 // Opnieuw laden, zodat cijfers van het vorige account niet in de pagina blijven staan.
 $("uitloggen").addEventListener("click", async () => { await sb.auth.signOut(); location.reload(); });
 
-window.addEventListener("focus", () => { if (!$("app").hidden) { laden(); obLaden(); } });
+window.addEventListener("focus", () => { if (!$("app").hidden) { laden(); obLaden(); wpLaden(); } });
 
 // ============================================================ Inkoop & voorraad
 // Levering van Odin inlezen (afleverbon als PDF of foto), controleren door te
@@ -5158,6 +5169,8 @@ const arGeschat = (a) => ar.mengsels.has(a.id) && arVolgensRecept(a) && arRecept
 // Delen twee artikelen één leveranciersnummer, dan staat het bij de tweede alleen in inkoop_bron.
 const arFactuurNr = (a) => (/art\.?\s?nr\.?\s*([\w-]+)/i.exec(a.inkoop_bron || "") || [])[1] || "";
 
+const arPrijsTekst = (a) => a.prijs != null ? Number(a.prijs).toFixed(2).replace(".", ",") : "";
+
 function arRij(a) {
   const sticker = !!a.label_verpakking_id;
   const v = ar.verkoop.get(a.id);
@@ -5168,7 +5181,7 @@ function arRij(a) {
       <td><input type="checkbox" data-ar="kies" ${ar.gekozen.has(a.id) ? "checked" : ""} aria-label="Kiezen"></td>
       <td class="n">${a.plu ?? "–"}</td>
       <td>${sticker
-          ? `<span title="Naam en prijs komen uit de labelapp">${esc(a.naam)} <span class="chip">label</span></span>`
+          ? `<span title="De naam komt uit de labelapp">${esc(a.naam)} <span class="chip">label</span></span>`
           : `<input value="${esc(a.naam)}" title="${esc(a.naam)}" data-ar-veld="naam" aria-label="Naam">`}
           ${a.uit_kassa ? `<span class="chip vandaag" title="${esc(a.notitie || "")}">uit kassa</span>` : ""}
           ${ar.mengsels.has(a.id) ? `<button type="button" class="ar-recept-knop" data-ar="recept" aria-expanded="${ar.receptOpen.has(a.id)}">Mengsel van ${ar.mengsels.get(a.id).regels.length} producten</button>` : ""}</td>
@@ -5176,7 +5189,7 @@ function arRij(a) {
       <td><select data-ar-veld="leverancier_id" aria-label="Leverancier">${arLevOpties(a.leverancier_id)}</select></td>
       <td><input class="ar-nr" value="${esc(a.leverancier_artnr || "")}" data-ar-veld="leverancier_artnr" placeholder="${esc(arFactuurNr(a))}" ${!a.leverancier_artnr && arFactuurNr(a) ? 'title="Nummer van de factuur; een ander artikel heeft dit nummer ook"' : ""} aria-label="Artikelnummer leverancier"></td>
       ${isAdmin ? `<td class="n"><input class="ar-prijs" value="${a.inkoopprijs != null ? Number(a.inkoopprijs).toFixed(2).replace(".", ",") : ""}" data-ar-veld="inkoopprijs" inputmode="decimal" aria-label="Inkoopprijs zonder btw">${kg ? "/kg" : ""}</td>` : ""}
-      <td class="n">${sticker ? ikEuro(a.prijs) : `<input class="ar-prijs" value="${a.prijs != null ? String(a.prijs).replace(".", ",") : ""}" data-ar-veld="prijs" inputmode="decimal" aria-label="Prijs">`}${kg ? "/kg" : ""}</td>
+      <td class="n"><input class="ar-prijs" value="${arPrijsTekst(a)}" data-ar-veld="prijs" inputmode="decimal" aria-label="Prijs"${sticker ? ' title="Dezelfde prijs als in de labelapp"' : ""}>${kg ? "/kg" : ""}</td>
       ${isAdmin ? `<td class="n ar-marge">${arMargeHtml(a)}</td>` : ""}
       <td><select data-ar-veld="btw" aria-label="Btw">${[0, 9, 21].map((b) => `<option value="${b}" ${Number(a.btw) === b ? "selected" : ""}>${b}%</option>`).join("")}</select></td>
       <td class="n"><input type="checkbox" data-ar-veld="statiegeld" ${Number(a.statiegeld) > 0 ? "checked" : ""} aria-label="Statiegeld € 0,25"></td>
@@ -5283,8 +5296,10 @@ async function arVeld(el) {
   }
   if (veld === "prijs") {
     const n = Number(w.replace(/\./g, "").replace(",", "."));
-    if (w === "" || isNaN(n) || n < 0 || n >= 10000) { melding("Ongeldige prijs", true); el.value = a.prijs != null ? String(a.prijs).replace(".", ",") : ""; return; }
+    // Op een eigen label staat de prijs in de barcode: hooguit € 999,99.
+    if (w === "" || isNaN(n) || n < 0 || n >= (a.label_verpakking_id ? 1000 : 10000)) { melding("Ongeldige prijs", true); el.value = arPrijsTekst(a); return; }
     w = Math.round(n * 100) / 100;
+    if (Number(a.prijs) === w && a.prijs != null) { el.value = arPrijsTekst(a); return; }
   }
   if (veld === "leverancier_artnr") w = w || null;
   if (veld === "inkoopprijs") {
@@ -5310,7 +5325,14 @@ async function arVeld(el) {
   const cel = rij.querySelector(".ar-marge");
   if (bewaard && cel) cel.innerHTML = arMargeHtml(a);
   if (bewaard && veld === "inkoopprijs" && ar.mengsels.size) await arMengselsBijwerken();
-  if (bewaard) melding(veld === "prijs" ? "Prijs opgeslagen; de kassa's nemen hem binnen 10 minuten over" : "Opgeslagen");
+  if (bewaard && veld === "prijs") {
+    el.value = arPrijsTekst(a);
+    const code = rij.querySelector(".mono.stil");
+    if (code) code.textContent = arWinkelcode(a) || "";
+    const web = a.actief && w > 0 && ar.webshop.has(a.id);
+    melding(`Prijs opgeslagen voor kassa${a.label_verpakking_id ? ", labelapp" : ""}${web ? " en webshop" : ""}.${a.label_verpakking_id && !a.ean ? " Print nieuwe labels: een oud label scant met de oude prijs." : ""}`, false, 6000);
+    if (web) setTimeout(wpLaden, 75000); // de webshop wordt elke minuut bijgewerkt
+  } else if (bewaard) melding("Opgeslagen");
 }
 
 async function arActief(ids, actief) {
@@ -5402,6 +5424,64 @@ $("artikelen").addEventListener("input", (e) => {
 });
 $("artikelen").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.dataset.arVeld) { e.preventDefault(); e.target.blur(); } });
 $("artikelen").addEventListener("submit", (e) => { if (e.target.id === "arNieuwForm") arNieuw(e); });
+
+// ============================================================ Webshopprijzen: meldingen
+// Een nieuwe prijs gaat vanzelf naar WooCommerce (tabel webshop_prijs_wijzigingen, Edge Function
+// woocommerce-prijs-sync). Hier staat wat er is aangepast, wat mislukte en wat op akkoord wacht.
+// De database geeft deze regels alleen aan beheerders en het admin-account.
+const wp = { lijst: [], open: false, bezig: false };
+
+async function wpLaden() {
+  if (wp.bezig || $("app").hidden) return;
+  const { data, error } = await sb.from("webshop_prijs_wijzigingen")
+    .select("id, naam, prijs_oud, prijs_nieuw, actieprijs, status, fout, verwerkt_op")
+    .is("gezien_op", null).in("status", ["wacht", "mislukt", "gelukt"]).order("id", { ascending: false }).limit(200);
+  if (error) return; // volgende keer opnieuw; de prijzen zelf lopen gewoon door
+  wp.lijst = data;
+  wpTekenen();
+}
+
+function wpTekenen() {
+  const el = $("wpMeldingen");
+  const deel = (s) => wp.lijst.filter((x) => x.status === s);
+  const wacht = deel("wacht"), mis = deel("mislukt"), ok = deel("gelukt");
+  el.hidden = !wp.lijst.length;
+  el.classList.toggle("let-op", !!(wacht.length || mis.length));
+  if (!wp.lijst.length) { wp.open = false; el.innerHTML = ""; return; }
+  const kop = [
+    wacht.length ? `${wacht.length} ${wacht.length === 1 ? "wacht" : "wachten"} op je akkoord` : "",
+    mis.length ? `${mis.length} mislukt` : "",
+    ok.length ? `${ok.length} aangepast` : "",
+  ].filter(Boolean).join(", ");
+  const open = wp.open || wacht.length > 0 || mis.length > 0;
+  const regel = (x) => `<li data-id="${x.id}">
+      <span>${esc(x.naam)}${x.actieprijs != null ? ` <span class="ik-uitleg">actieprijs ${ikEuro(x.actieprijs)} blijft staan</span>` : ""}${x.fout ? ` <span class="fout">${esc(x.fout)}</span>` : ""}</span>
+      <span>${ikEuro(x.prijs_oud)} → <b>${ikEuro(x.prijs_nieuw)}</b></span>
+      ${x.status === "wacht" ? `<span>Groot verschil</span><button type="button" class="btn ok ar-klein" data-wp="ja">Aanpassen</button><button type="button" class="btn stil ar-klein" data-wp="nee">Niet aanpassen</button>`
+        : x.status === "mislukt" ? `<span class="fout">Mislukt</span><button type="button" class="btn ok ar-klein" data-wp="opnieuw">Opnieuw proberen</button>` : `<span>Aangepast</span>`}
+    </li>`;
+  el.innerHTML = `<div class="wp-kop"><strong>Webshopprijzen: ${kop}</strong>
+      ${wacht.length || mis.length ? "" : `<button type="button" class="btn stil ar-klein" data-wp="toon" aria-expanded="${open}">${open ? "Verbergen" : "Bekijken"}</button>`}
+      ${ok.length || mis.length ? `<button type="button" class="btn stil ar-klein" data-wp="gezien">Gezien</button>` : ""}</div>
+    ${open ? `<ul>${[...wacht, ...mis, ...ok].map(regel).join("")}</ul>` : ""}`;
+}
+
+$("wpMeldingen").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-wp]");
+  if (!b || wp.bezig) return;
+  const act = b.dataset.wp;
+  if (act === "toon") { wp.open = !wp.open; wpTekenen(); return; }
+  wp.bezig = true; b.disabled = true;
+  const { error } = act === "gezien"
+    ? await sb.rpc("webshop_prijs_gezien", { p_ids: wp.lijst.filter((x) => x.status !== "wacht").map((x) => x.id) })
+    : await sb.rpc("webshop_prijs_beslis", { p_id: Number(b.closest("li").dataset.id), p_actie: act });
+  wp.bezig = false;
+  if (error) melding("Lukte niet: " + error.message, true);
+  else if (act === "ja" || act === "opnieuw") { melding("De webshop wordt binnen enkele minuten aangepast"); setTimeout(wpLaden, 75000); }
+  else if (act === "nee") melding("De webshopprijs blijft zoals hij is");
+  await wpLaden();
+});
+setInterval(() => { if (!document.hidden) wpLaden(); }, 120000);
 
 // ============================================================ Admin
 // Alleen voor het admin-account: kerncijfers, marges per product en de to-dolijst.

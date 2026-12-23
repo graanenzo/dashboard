@@ -425,12 +425,21 @@ ul.ik-regels { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px;
 .ik-resultaten button { text-align: left; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink); border-radius: 8px; padding: 8px 10px; }
 .ik-resultaten button:hover { border-color: var(--ink); }
 .ik-uitleg { color: var(--muted); font-size: 0.9rem; margin: 0; }
-.ar-tabel td { padding: 4px 6px; }
-.ar-tabel select { font: inherit; padding: 4px; border: 1.5px solid transparent; border-radius: 6px; background: transparent; color: var(--ink); }
+main.wrap:has(#artikelen:not([hidden])) { max-width: none; }
+.ar-tabel { font-size: 0.85rem; }
+.ar-tabel th, .ar-tabel td { padding: 4px 3px; }
+.ar-tabel th { letter-spacing: 0; font-size: 0.7rem; }
+.ar-tabel input:not([type=checkbox]) { padding: 5px 3px; }
+.ar-tabel select { font: inherit; padding: 4px 0; border: 1.5px solid transparent; border-radius: 6px; background: transparent; color: var(--ink); }
 .ar-tabel select:hover, .ar-tabel select:focus { border-color: var(--line); background: var(--bg); }
-.ar-tabel input.ar-prijs { width: 8ch; text-align: right; }
-.ar-tabel td:nth-child(3) { min-width: 280px; }
-.ar-tabel select[data-ar-veld="leverancier_id"] { max-width: 14ch; }
+.ar-tabel input.ar-prijs { width: 7ch; text-align: right; }
+.ar-tabel input.ar-nr { width: 8ch; font-family: var(--font-mono); }
+.ar-tabel input.ean { width: 14ch; }
+.ar-tabel td:nth-child(3) { width: 100%; min-width: 180px; }
+.ar-tabel select[data-ar-veld="leverancier_id"] { max-width: 12ch; }
+.ar-tabel select[data-ar-veld="soort"] { max-width: 15ch; }
+#arInhoud nav.tabs { flex-wrap: wrap; }
+.ar-tabel small { display: block; color: var(--muted); }
 .ar-tabel tr.ar-nieuw { background: var(--graan-soft); }
 .ar-klein { padding: 4px 8px; font-size: 0.8rem; }
 .ar-select { font: inherit; padding: 9px 10px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); }
@@ -661,7 +670,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-23 11:30";
+const VERSIE = "2026-12-23 12:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -4658,6 +4667,7 @@ const AR_FILTERS = [
   { id: "dubbel", label: "Mogelijk dubbel" },
   { id: "geenprijs", label: "Geen of € 0 prijs" },
   { id: "geencode", label: "Geen barcode" },
+  { id: "geeninkoop", label: "Geen inkoopprijs", admin: true },
 ];
 const AR_SOORT = { verpakking: "Eigen verpakking", handelsartikel: "Ingekocht", grondstof: "Grondstof", mengsel: "Mengsel" };
 // Grondstof met een PLU = wordt los per kg verkocht (noten, zuidvruchten); zonder PLU = wordt verpakt.
@@ -4675,11 +4685,15 @@ async function arLaden() {
     const lev = await sb.from("leveranciers").select("id, naam").eq("actief", true).order("naam");
     ar.leveranciers = lev.data || [];
     const [lijst, vr, vk, eerste] = await Promise.all([
-      sbAlles(() => sb.from("artikelen").select("id, soort, naam, plu, ean, prijs, btw, actief, uit_kassa, label_verpakking_id, leverancier_id, inhoud_tekst, notitie, aangemaakt_op, statiegeld").order("plu", { nullsFirst: false }).order("naam").order("id")),
+      sbAlles(() => sb.from("artikelen").select("id, soort, naam, plu, ean, prijs, btw, actief, uit_kassa, label_verpakking_id, leverancier_id, leverancier_artnr, inkoop_bron, inhoud_tekst, notitie, aangemaakt_op, statiegeld").order("plu", { nullsFirst: false }).order("naam").order("id")),
       sbAlles(() => sb.from("v_voorraad").select("artikel_id, voorraad").order("artikel_id")),
       sbAlles(() => sb.from("v_artikel_verkoop").select("artikel_id, laatst_verkocht, aantal_90d, omzet_90d, bonnen").order("artikel_id")),
       sb.from("verkopen").select("tijd").order("tijd").limit(1).maybeSingle(),
     ]);
+    if (isAdmin) {
+      const inkoop = new Map((await sbAlles(() => sb.rpc("inkoopprijzen").order("artikel_id"))).map((p) => [p.artikel_id, p.inkoopprijs]));
+      for (const a of lijst) a.inkoopprijs = inkoop.get(a.id) ?? null;
+    }
     ar.lijst = lijst;
     ar.voorraad = new Map(vr.map((v) => [v.artikel_id, Number(v.voorraad)]));
     ar.verkoop = new Map(vk.map((v) => [v.artikel_id, v]));
@@ -4724,8 +4738,9 @@ function arGefilterd() {
   if (ar.filter === "dubbel") { const d = arDubbelen(); l = l.filter((a) => d.has(a.id)).sort((x, y) => arNorm(x.naam).localeCompare(arNorm(y.naam))); }
   if (ar.filter === "geenprijs") l = l.filter((a) => a.plu != null && !(Number(a.prijs) > 0));
   if (ar.filter === "geencode") l = l.filter((a) => !a.ean && !a.label_verpakking_id && a.soort !== "grondstof" && !arWinkelcode(a));
+  if (ar.filter === "geeninkoop") l = l.filter((a) => a.inkoopprijs == null);
   const q = ar.zoek.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (q.length) l = l.filter((a) => q.every((w) => `${a.naam} ${a.plu ?? ""} ${a.ean ?? ""}`.toLowerCase().includes(w)));
+  if (q.length) l = l.filter((a) => q.every((w) => `${a.naam} ${a.plu ?? ""} ${a.ean ?? ""} ${a.leverancier_artnr || arFactuurNr(a)}`.toLowerCase().includes(w)));
   return l;
 }
 
@@ -4746,7 +4761,7 @@ function arTekenen() {
   const aantalGekozen = [...ar.gekozen].filter((id) => lijst.some((a) => a.id === id)).length;
   el.innerHTML = `
     <div class="ik-zoek">
-      <input id="arZoek" placeholder="Zoek op naam, PLU of barcode" value="${esc(ar.zoek)}" autocomplete="off">
+      <input id="arZoek" placeholder="Zoek op naam, PLU, barcode of artikelnummer" value="${esc(ar.zoek)}" autocomplete="off">
       <select id="arSoort" class="ar-select">
         <option value="">Alle soorten</option>
         ${Object.entries(AR_SOORT_FILTER).map(([k, v]) => `<option value="${k}" ${ar.soort === k ? "selected" : ""}>${v}</option>`).join("")}
@@ -4761,7 +4776,7 @@ function arTekenen() {
       <button type="button" class="btn ok" data-ar="nieuw">+ Nieuw artikel</button>
     </div>
     <nav class="tabs sm-tabs" style="padding-top:0">
-      ${AR_FILTERS.map((f) => `<button type="button" data-ar="filter" data-f="${f.id}" aria-pressed="${ar.filter === f.id}">${f.label}${f.id === "stickers" && ar.stickers.length ? ` (${ar.stickers.length})` : ""}</button>`).join("")}
+      ${AR_FILTERS.filter((f) => isAdmin || !f.admin).map((f) => `<button type="button" data-ar="filter" data-f="${f.id}" aria-pressed="${ar.filter === f.id}">${f.label}${f.id === "stickers" && ar.stickers.length ? ` (${ar.stickers.length})` : ""}</button>`).join("")}
     </nav>
     ${filterUitleg}
     ${ar.nieuw ? arNieuwHtml() : ""}
@@ -4774,8 +4789,10 @@ function arTekenen() {
     <div class="ik-tabelwrap"><table class="ik-tabel ar-tabel">
       <thead><tr>
         <th><input type="checkbox" data-ar="alles" aria-label="Alles kiezen"></th>
-        <th>PLU</th><th>Naam</th><th>Barcode</th><th class="n">Prijs</th><th>Btw</th><th title="€ 0,25 statiegeld bovenop de prijs">Statiegeld</th><th>Soort</th><th>Leverancier</th>
-        <th class="n">Voorraad</th><th class="n">Laatst verkocht</th><th class="n">3 mnd</th><th></th>
+        <th>PLU</th><th>Naam</th><th>Barcode</th><th>Leverancier</th><th title="Artikelnummer bij de leverancier">Artikelnr</th>
+        ${isAdmin ? `<th class="n" title="Inkoopprijs zonder btw, per stuk of per kg">Inkoop<br>ex btw</th>` : ""}
+        <th class="n">Prijs</th><th>Btw</th><th title="€ 0,25 statiegeld bovenop de prijs">Statie&shy;geld</th><th>Soort</th>
+        <th class="n">Voor&shy;raad</th><th class="n" title="Laatst verkocht, en het aantal in de laatste 3 maanden">Verkocht</th><th></th>
       </tr></thead>
       <tbody>${lijst.map(arRij).join("")}</tbody>
     </table></div>`}`;
@@ -4811,6 +4828,9 @@ function arWinkelcode(a) {
   return basis + ((10 - (som % 10)) % 10);
 }
 
+// Delen twee artikelen één leveranciersnummer, dan staat het bij de tweede alleen in inkoop_bron.
+const arFactuurNr = (a) => (/art\.?\s?nr\.?\s*([\w-]+)/i.exec(a.inkoop_bron || "") || [])[1] || "";
+
 function arRij(a) {
   const sticker = !!a.label_verpakking_id;
   const v = ar.verkoop.get(a.id);
@@ -4822,17 +4842,18 @@ function arRij(a) {
       <td class="n">${a.plu ?? "–"}</td>
       <td>${sticker
           ? `<span title="Naam en prijs komen uit de labelapp">${esc(a.naam)} <span class="chip">label</span></span>`
-          : `<input value="${esc(a.naam)}" data-ar-veld="naam" aria-label="Naam">`}
+          : `<input value="${esc(a.naam)}" title="${esc(a.naam)}" data-ar-veld="naam" aria-label="Naam">`}
           ${a.uit_kassa ? `<span class="chip vandaag" title="${esc(a.notitie || "")}">uit kassa</span>` : ""}</td>
       <td>${sticker ? (a.ean ? `<span class="mono">${esc(a.ean)}</span>` : arWinkelcode(a) ? `<span class="mono stil" title="Winkelcode op het label: PLU en prijs">${arWinkelcode(a)}</span>` : "") : `<input class="ean" value="${esc(a.ean || "")}" data-ar-veld="ean" inputmode="numeric" placeholder="${arWinkelcode(a) || "scan…"}" ${arWinkelcode(a) ? 'title="Winkelcode uit PLU en prijs; de kassa en labelapp maken deze automatisch. Scan alleen als er een fabriekscode op zit."' : ""} aria-label="Barcode">`}</td>
+      <td><select data-ar-veld="leverancier_id" aria-label="Leverancier">${arLevOpties(a.leverancier_id)}</select></td>
+      <td><input class="ar-nr" value="${esc(a.leverancier_artnr || "")}" data-ar-veld="leverancier_artnr" placeholder="${esc(arFactuurNr(a))}" ${!a.leverancier_artnr && arFactuurNr(a) ? 'title="Nummer van de factuur; een ander artikel heeft dit nummer ook"' : ""} aria-label="Artikelnummer leverancier"></td>
+      ${isAdmin ? `<td class="n"><input class="ar-prijs" value="${a.inkoopprijs != null ? Number(a.inkoopprijs).toFixed(2).replace(".", ",") : ""}" data-ar-veld="inkoopprijs" inputmode="decimal" aria-label="Inkoopprijs zonder btw">${kg ? "/kg" : ""}</td>` : ""}
       <td class="n">${sticker ? ikEuro(a.prijs) : `<input class="ar-prijs" value="${a.prijs != null ? String(a.prijs).replace(".", ",") : ""}" data-ar-veld="prijs" inputmode="decimal" aria-label="Prijs">`}${kg ? "/kg" : ""}</td>
       <td><select data-ar-veld="btw" aria-label="Btw">${[0, 9, 21].map((b) => `<option value="${b}" ${Number(a.btw) === b ? "selected" : ""}>${b}%</option>`).join("")}</select></td>
       <td class="n"><input type="checkbox" data-ar-veld="statiegeld" ${Number(a.statiegeld) > 0 ? "checked" : ""} aria-label="Statiegeld € 0,25"></td>
       <td>${sticker ? arSoortNaam(a) : `<select data-ar-veld="soort" aria-label="Soort">${Object.entries(AR_SOORT).map(([k, t]) => `<option value="${k}" ${a.soort === k ? "selected" : ""}>${k === "grondstof" && arLos(a) ? "Los per kg" : t}</option>`).join("")}</select>`}</td>
-      <td><select data-ar-veld="leverancier_id" aria-label="Leverancier">${arLevOpties(a.leverancier_id)}</select></td>
       <td class="n">${vr == null ? "–" : ikGetal(vr) + (kg ? " kg" : "")}</td>
-      <td class="n">${v ? arDatum(v.laatst_verkocht) : "–"}</td>
-      <td class="n">${v && v.aantal_90d != null ? ikGetal(v.aantal_90d) : "–"}</td>
+      <td class="n">${v ? `${arDatum(v.laatst_verkocht)}<small>${v.aantal_90d != null ? ikGetal(v.aantal_90d) : "0"} in 3 mnd</small>` : "–"}</td>
       <td>${a.actief
           ? `<button type="button" class="btn stil ar-klein" data-ar="uit">Uitzetten</button>`
           : `<button type="button" class="btn ok ar-klein" data-ar="aan">Aanzetten</button>`}
@@ -4877,13 +4898,19 @@ function arNieuwHtml() {
 
 async function arBewaar(id, veld, waarde) {
   const a = ar.lijst.find((x) => x.id === id);
-  const { error } = await sb.from("artikelen").update({ [veld]: waarde }).eq("id", id);
+  const wijzig = { [veld]: waarde };
+  if (veld === "inkoopprijs") {
+    const d = new Date(), nr = a && arFactuurNr(a);
+    wijzig.inkoop_datum = vkIso(d);
+    wijzig.inkoop_bron = "met de hand" + (nr ? ` (art.nr ${nr})` : "");
+  }
+  const { error } = await sb.from("artikelen").update(wijzig).eq("id", id);
   if (error) {
-    melding(/ean_uniek|duplicate/.test(error.message) ? "Deze barcode hoort al bij een ander artikel" : "Opslaan lukte niet: " + error.message, true);
+    melding(/artnr_uniek/.test(error.message) ? "Een ander artikel van deze leverancier heeft dit nummer al" : /ean_uniek|duplicate/.test(error.message) ? "Deze barcode hoort al bij een ander artikel" : "Opslaan lukte niet: " + error.message, true);
     arTekenen();
     return false;
   }
-  if (a) a[veld] = waarde;
+  if (a) Object.assign(a, wijzig);
   return true;
 }
 
@@ -4901,6 +4928,14 @@ async function arVeld(el) {
     const n = Number(w.replace(/\./g, "").replace(",", "."));
     if (w === "" || isNaN(n) || n < 0 || n >= 10000) { melding("Ongeldige prijs", true); el.value = a.prijs != null ? String(a.prijs).replace(".", ",") : ""; return; }
     w = Math.round(n * 100) / 100;
+  }
+  if (veld === "leverancier_artnr") w = w || null;
+  if (veld === "inkoopprijs") {
+    const oud = a.inkoopprijs != null ? Number(a.inkoopprijs).toFixed(2).replace(".", ",") : "";
+    if (w === oud) return;
+    const n = Number(w.replace(/€|\s/g, "").replace(/\.(?=\d{3},)/g, "").replace(",", "."));
+    if (w !== "" && (isNaN(n) || n < 0 || n >= 10000)) { melding("Ongeldige inkoopprijs", true); el.value = oud; return; }
+    w = w === "" ? null : Math.round(n * 100) / 100;
   }
   if (veld === "btw") w = Number(w);
   if (veld === "statiegeld") w = el.checked ? 0.25 : 0;
@@ -4938,7 +4973,7 @@ async function arNieuw(e) {
   const { data, error } = await sb.from("artikelen").insert({
     soort: $("arNSoort").value, naam, prijs: Math.round(prijs * 100) / 100, ean, btw: Number($("arNBtw").value), plu,
     leverancier_id: $("arNLev").value && $("arNLev").value !== "__nieuw" ? $("arNLev").value : null,
-  }).select("id, soort, naam, plu, ean, prijs, btw, actief, uit_kassa, label_verpakking_id, leverancier_id, inhoud_tekst, notitie, aangemaakt_op, statiegeld").single();
+  }).select("id, soort, naam, plu, ean, prijs, btw, actief, uit_kassa, label_verpakking_id, leverancier_id, leverancier_artnr, inkoop_bron, inhoud_tekst, notitie, aangemaakt_op, statiegeld").single();
   if (error) { melding(/ean_uniek|duplicate/.test(error.message) ? "Deze barcode hoort al bij een ander artikel" : "Toevoegen lukte niet: " + error.message, true); return; }
   ar.lijst.unshift(data);
   ar.nieuw = false;

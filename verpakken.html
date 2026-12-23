@@ -511,6 +511,17 @@ main.wrap:has(#artikelen:not([hidden])) { max-width: none; }
 .vk-dag-lbl b { display: block; color: var(--ink); font-weight: 700; }
 .vk-k-winkel { background: var(--graan); }
 .vk-k-web { background: #8a6a2a; }
+.vk-m-marge { background: #1baf7a; }
+.vk-m-inkoop { background: #2a78d6; }
+.vk-m-onbekend { background: repeating-linear-gradient(45deg, var(--muted) 0 2px, transparent 2px 6px); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .vk-m-marge { background: #199e70; } :root:not([data-theme="light"]) .vk-m-inkoop { background: #3987e5; } }
+:root[data-theme="dark"] .vk-m-marge { background: #199e70; }
+:root[data-theme="dark"] .vk-m-inkoop { background: #3987e5; }
+.vk-m-staaf { gap: 2px; }
+.vk-marges td, .vk-marges th { white-space: nowrap; }
+.vk-marges th.n { text-align: right; }
+.vk-marges tfoot td { font-weight: 700; }
+.vk-daglink { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 .vk-legenda { display: flex; gap: 14px; margin-bottom: 6px; }
 .vk-legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 .vk-dagen-as { display: flex; justify-content: space-between; margin-top: 4px; }
@@ -700,7 +711,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-23 16:30";
+const VERSIE = "2026-12-23 16:40";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3618,7 +3629,7 @@ document.addEventListener("keydown", (e) => {
 const vk = {
   periode: (() => { try { return localStorage.getItem("gz-vk-periode") || "30d"; } catch (e) { return "30d"; } })(),
   van: "", tot: "",
-  tab: "producten",
+  tab: "marge",
   kanaal: (() => { try { return localStorage.getItem("gz-vk-kanaal") || "alles"; } catch (e) { return "alles"; } })(), // alles | winkel | web
   sort: { key: "omzet_ex", dir: -1 },
   zoek: "",
@@ -3627,6 +3638,7 @@ const vk = {
   nieuwWeg: true,    // Loopt niet: artikelen die pas in de periode zijn aangemaakt overslaan
   rijen: [],
   dagen: [],         // omzet per dag (verkoop_per_dag)
+  marges: null,      // marge per dag (marge_per_dag); null = laden mislukt
   stil: null,        // alle actieve kassa-artikelen met verkoop in de periode (verkoop_stilstaand)
   geladen: false,
   bezig: false,
@@ -3645,7 +3657,7 @@ const VK_PERIODES = [
   { id: "eigen", label: "Kies data" },
 ];
 const VK_SOORT = { verpakking: "Eigen verpakking", handelsartikel: "Ingekocht", los: "Los per kg", grondstof: "Grondstof", mengsel: "Mengsel", onbekend: "Zonder artikel", web: "Webshop, niet gekoppeld" };
-const VK_TABS = [["producten", "Producten"], ["basis", "Per product (alle gewichten)"], ["gewicht", "Per gewicht"], ["leverancier", "Per leverancier"], ["soort", "Per soort"], ["traag", "Loopt niet"]];
+const VK_TABS = [["marge", "Marge per dag"], ["producten", "Producten"], ["basis", "Per product (alle gewichten)"], ["gewicht", "Per gewicht"], ["leverancier", "Per leverancier"], ["soort", "Per soort"], ["traag", "Loopt niet"]];
 const VK_GEEN_LEV = "__geen";
 const vkIso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
@@ -3712,11 +3724,13 @@ async function vkLaden() {
   const [van, tot] = vkBereik();
   const p = { p_van: van.toISOString(), p_tot: tot.toISOString(), p_kanaal: vk.kanaal };
   try {
-    const [rijen, ong, dagen] = await Promise.all([
+    const [rijen, ong, dagen, marges] = await Promise.all([
       sbAlles(() => sb.rpc("verkoop_overzicht", p).order("omzet_ex", { ascending: false }).order("naam")),
       sbAlles(() => sb.from("v_webshop_ongekoppeld").select("product_tekst, naam, aantal, omzet, laatst").order("omzet", { ascending: false }).order("product_tekst")),
       sbAlles(() => sb.rpc("verkoop_per_dag", p).order("dag")),
+      sbAlles(() => sb.rpc("marge_per_dag", p).order("dag")).catch(() => null),
     ]);
+    vk.marges = marges;
     vk.rijen = rijen;
     vk.ongekoppeld = ong;
     vk.dagen = dagen;
@@ -3877,12 +3891,94 @@ function vkTekenen() {
   let inhoud;
   if (vk.tab === "koppelen") inhoud = vkKoppelHtml();
   else if (vk.tab === "traag") inhoud = vkTraagHtml();
+  else if (vk.tab === "marge") inhoud = vkMargeHtml();
   else if (!vk.rijen.length) inhoud = `<div class="leeg"><strong>Geen verkopen in deze periode</strong>Kies een andere periode.</div>`;
   else if (!gefilterd.length) inhoud = `<div class="leeg"><strong>Niets verkocht met deze filters</strong>Kies een andere soort, leverancier of gewicht.</div>`;
   else if (vk.tab === "producten") inhoud = vkProductenHtml(gefilterd);
   else inhoud = vkGroepenHtml(vk.tab, gefilterd, t);
-  const filters = vk.tab === "koppelen" ? "" : vkFilterBalk();
-  el.innerHTML = balk + kaarten + vkDagenHtml() + tabs + filters + inhoud;
+  const filters = vk.tab === "koppelen" || vk.tab === "marge" ? "" : vkFilterBalk();
+  el.innerHTML = balk + kaarten + (vk.tab === "marge" ? "" : vkDagenHtml()) + tabs + filters + inhoud;
+}
+
+// Marge per dag: inkoop, marge en het deel zonder inkoopprijs tellen samen op tot de omzet ex btw.
+// De marge is alleen berekend over producten met een inkoopprijs; "bekend" zegt hoeveel dat is.
+const VK_MARGE_LAAG_BEKEND = 0.7;
+function vkMargeTel(l) {
+  const t = { bonnen: 0, omzet: 0, met: 0, inkoop: 0 };
+  for (const x of l) { t.bonnen += Number(x.bonnen); t.omzet += Number(x.omzet_ex); t.met += Number(x.omzet_ex_met_inkoop); t.inkoop += Number(x.inkoop); }
+  t.marge = t.met ? t.met - t.inkoop : null;
+  t.pct = t.met ? t.marge / t.met : null;
+  t.bekend = t.omzet ? t.met / t.omzet : null;
+  return t;
+}
+const vkBekendHtml = (b) => `<span class="${b != null && b < VK_MARGE_LAAG_BEKEND ? "ad-laag" : ""}">${vkPct(b)}</span>`;
+
+function vkMargeHtml() {
+  if (!vk.marges) return `<div class="leeg"><strong>Marge per dag laden lukte niet</strong>Ververs de pagina om het opnieuw te proberen.</div>`;
+  if (!vk.marges.length) return `<div class="leeg"><strong>Geen verkopen in deze periode</strong>Kies een andere periode.</div>`;
+  const d = vk.marges.map((x) => ({ ...x, t: vkMargeTel([x]) }));
+  const datum = (s, opties) => new Date(s + "T12:00").toLocaleDateString("nl-NL", opties);
+  const wd = (s) => datum(s, { weekday: "short", day: "numeric", month: "short" });
+  const max = Math.max(...d.map((x) => x.t.omzet), 1);
+  const ruw = max / 4, macht = 10 ** Math.floor(Math.log10(ruw));
+  const stap = [1, 2, 2.5, 5, 10].map((f) => f * macht).find((x) => x >= ruw);
+  const top = Math.ceil(max / stap) * stap;
+  const ticks = Array.from({ length: Math.round(top / stap) + 1 }, (_, i) => i * stap);
+  const deel = (klas, v) => v > 0 ? `<i class="${klas}" style="flex:${v}"></i>` : "";
+  const grafiek = d.length < 2 ? "" : `
+    <div class="vk-dagen-kaart">
+      <div class="vk-dagen-kop"><b>Omzet ex btw per dag, opgebouwd uit inkoop en marge</b></div>
+      <div class="vk-legenda ik-uitleg"><span><i class="vk-m-marge"></i>Marge</span><span><i class="vk-m-inkoop"></i>Inkoop</span><span><i class="vk-m-onbekend"></i>Nog geen inkoopprijs</span></div>
+      <div class="vk-grafiek">
+        <div class="vk-yas ik-uitleg">${ticks.map((v) => `<span style="bottom:${v / top * 100}%">${vkKortEuro(v)}</span>`).join("")}</div>
+        <div class="vk-plot">
+          ${ticks.map((v) => `<div class="vk-grid${v ? "" : " nul"}" style="bottom:${v / top * 100}%"></div>`).join("")}
+          <div class="vk-dagen" role="img" aria-label="Marge per dag; de cijfers staan in de tabel eronder">
+            ${d.map((x) => `<div class="vk-dag" title="${wd(x.dag)}: omzet ${ikEuro(x.t.omzet)} · marge ${x.t.marge == null ? "onbekend" : ikEuro(x.t.marge)} · inkoop ${ikEuro(x.t.inkoop)} · zonder inkoopprijs ${ikEuro(x.t.omzet - x.t.met)}">
+              <div class="vk-dag-staaf vk-m-staaf" style="height:${Math.max(1, x.t.omzet / top * 100)}%">${deel("vk-m-onbekend", x.t.omzet - x.t.met)}${deel("vk-m-marge", x.t.marge)}${deel("vk-m-inkoop", x.t.inkoop)}</div>
+            </div>`).join("")}
+          </div>
+        </div>
+      </div>
+      ${d.length <= 31 ? `<div class="vk-xas">${d.map((x) => `<span class="vk-dag-lbl"><b>${datum(x.dag, { weekday: "short" })}</b> ${datum(x.dag, { day: "numeric", month: "numeric" })}</span>`).join("")}</div>`
+        : `<div class="vk-dagen-as ik-uitleg"><span>${wd(d[0].dag)}</span><span>${wd(d[d.length - 1].dag)}</span></div>`}
+    </div>`;
+  const cellen = (t) => `<td class="n">${t.bonnen.toLocaleString("nl-NL")}</td><td class="n">${ikEuro(t.omzet)}</td><td class="n">${t.marge == null ? "–" : ikEuro(t.inkoop)}</td>
+    <td class="n"><b>${t.marge == null ? "–" : ikEuro(t.marge)}</b></td><td class="n">${vkPct(t.pct)}</td><td class="n">${vkBekendHtml(t.bekend)}</td>`;
+  const kop = (eerste, n) => `<thead><tr><th>${eerste}</th><th class="n">${n}</th><th class="n">Omzet ex btw</th><th class="n">Inkoop</th><th class="n">Marge</th><th class="n">Marge %</th><th class="n">Bekend voor</th></tr></thead>`;
+  const tabel = `
+    <div class="ik-tabelwrap"><table class="ik-tabel vk-marges">
+      ${kop("Dag", "Klanten")}
+      <tbody>${d.slice().reverse().map((x) => `<tr><td><button type="button" class="vk-daglink" data-vk="dag" data-d="${x.dag}" title="Producten van deze dag">${wd(x.dag)}</button>${x.dag === vkIso(new Date()) ? ` <span class="ik-uitleg">nog bezig</span>` : ""}</td>${cellen(x.t)}</tr>`).join("")}</tbody>
+      <tfoot><tr><td>Samen</td>${cellen(vkMargeTel(d))}</tr></tfoot>
+    </table></div>
+    <p class="ik-uitleg" style="margin:6px 0 14px">Marge = verkoop ex btw min inkoopprijs, alleen over producten met een inkoopprijs. “Bekend voor” is welk deel van de omzet dat is; onder ${vkPct(VK_MARGE_LAAG_BEKEND)} staat het oranje. Verpakking, arbeid en verzendkosten zitten er niet in, en er is gerekend met de inkoopprijs van nu. Klik op een dag voor de producten.</p>`;
+  // Gemiddelde per weekdag: alleen afgeronde dagen met minstens 10 klanten (gesloten dagen met alleen webshop tellen niet).
+  const perDag = new Map();
+  for (const x of d) {
+    if (x.dag === vkIso(new Date()) || x.t.bonnen < 10) continue;
+    const nr = (new Date(x.dag + "T12:00").getDay() + 6) % 7;
+    if (!perDag.has(nr)) perDag.set(nr, []);
+    perDag.get(nr).push(x);
+  }
+  const weekdagen = perDag.size < 2 ? "" : `
+    <h3>Gemiddeld per weekdag</h3>
+    <div class="ik-tabelwrap"><table class="ik-tabel vk-marges">
+      ${kop("Weekdag", "Klanten")}
+      <tbody>${[...perDag].sort((a, b) => a[0] - b[0]).map(([, l]) => {
+        const t = vkMargeTel(l), n = l.length;
+        return `<tr><td>${datum(l[0].dag, { weekday: "long" })} <span class="ik-uitleg">(${n}×)</span></td>${cellen({ ...t, bonnen: Math.round(t.bonnen / n), omzet: t.omzet / n, inkoop: t.inkoop / n, marge: t.marge == null ? null : t.marge / n })}</tr>`;
+      }).join("")}</tbody>
+    </table></div>`;
+  const gaten = vk.rijen.filter((r) => r.inkoop == null).sort((a, b) => Number(b.omzet_ex) - Number(a.omzet_ex));
+  const gatenHtml = !gaten.length ? "" : `
+    <h3>Hier mist de meeste omzet nog een inkoopprijs</h3>
+    <div class="ik-tabelwrap"><table class="ik-tabel vk-marges">
+      <thead><tr><th>Product</th><th>Leverancier</th><th class="n">Omzet ex btw</th></tr></thead>
+      <tbody>${gaten.slice(0, 10).map((r) => `<tr><td>${esc(r.naam)}</td><td>${vkLevHtml(r)}</td><td class="n">${ikEuro(r.omzet_ex)}</td></tr>`).join("")}</tbody>
+    </table></div>
+    <p class="ik-uitleg" style="margin-top:6px">${gaten.length} verkochte producten hebben nog geen inkoopprijs, samen ${ikEuro(gaten.reduce((t, r) => t + Number(r.omzet_ex), 0))} omzet ex btw.</p>`;
+  return grafiek + tabel + weekdagen + gatenHtml;
 }
 
 function vkProductenHtml(gefilterd) {
@@ -4115,6 +4211,11 @@ $("verkoop").addEventListener("click", async (e) => {
     vkTekenen(); return;
   }
   const act = b.dataset.vk;
+  if (act === "dag") {
+    vk.periode = "eigen"; vk.van = vk.tot = b.dataset.d;
+    vk.tab = "producten"; vk.zoek = ""; vk.sort = { key: "marge", dir: -1 };
+    await vkLaden();
+  }
   if (act === "periode") {
     vk.periode = b.dataset.p;
     try { localStorage.setItem("gz-vk-periode", vk.periode); } catch (er) {}

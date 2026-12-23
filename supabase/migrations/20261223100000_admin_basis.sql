@@ -50,34 +50,4 @@ drop policy if exists admin on public.projecten;
 create policy admin on public.projecten for all to authenticated
   using ((select public.is_admin())) with check ((select public.is_admin()));
 
--- Beginlijst (23-12-2026), alleen als de lijst nog leeg is.
-insert into public.projecten (project, titel, notitie, wacht_op, datum, volgorde)
-select * from (values
-  ('Winkel', 'Pinapparaat', null, null, null::date, 10),
-  ('Webshop', 'Opvulspul voor de pakketten', null, null, null, 20),
-  ('Webshop', 'Verpakkingen voor de webshop', null, null, null, 30),
-  ('Marges en leveranciers', 'King Nuts & Raaphorst koppelen: artikelnummer en inkoopprijs', null, null, null, 40),
-  ('Marges en leveranciers', 'Overige leveranciers koppelen', null, null, null, 50),
-  ('Marges en leveranciers', 'Producten die niet meer in de winkel liggen uitzetten', 'Kan bij Winkel → Artikelen', null, null, 60),
-  ('Marges en leveranciers', 'Verpakking en tijd meerekenen in de marge', 'Als alle producten gekoppeld zijn', null, null, 70),
-  ('Dashboard', 'Reservekopieën in GitHub', null, null, null, 80),
-  ('Mailchimp', 'Honingmail: testmail naar jezelf sturen', 'Concept staat klaar in Mailchimp', null, null, 90),
-  ('Mailchimp', 'Honingmail inplannen', 'Zaterdag 2 januari 8:30 is ingevuld, nog niet ingepland. Code HONING15 loopt t/m 12 januari.', null, '2027-01-02', 100),
-  ('Mailchimp', 'Workshopmail: videolink aanleveren of videoblok weglaten', null, 'Thirza', null, 110),
-  ('Mailchimp', 'Workshopmail: verzenddatum kiezen', 'Voorstel dinsdag 5 januari; eerste workshop is 12 januari', 'Thirza', '2027-01-05', 120),
-  ('Mailchimp', 'Workshopmail als concept in Mailchimp zetten', 'Na de videolink en de verzenddatum', null, null, 130),
-  ('Mailchimp', 'Workshopmail: vrije plekken vergelijken met de site', 'Vlak voor verzending', null, null, 140),
-  ('Mailchimp', 'Twee ongebruikte foto''s verwijderen uit Content Studio', 'Hoeft niet', null, null, 150),
-  ('Website', 'Ontbijtkoekmix: interne notitie weghalen die klanten kunnen lezen', 'Gemeld 22 december; controleer of dit al gedaan is', null, null, 160),
-  ('Website', 'Ontbijtkoekmix: hoeveelheden gelijk maken aan de verpakking', 'Verpakking: 2 eieren en 30-75 g honing. Site: 1 ei en 56-196 g honing. Controleer of dit al gedaan is.', null, null, 170),
-  ('Website', 'Oliebollenrecept: klopt "niet lager dan 170 graden" bij tip 2?', null, 'Thirza', null, 180),
-  ('Website', 'Oliebollenrecept: foto''s aanleveren', null, 'Thirza', null, 190),
-  ('Website', 'Oliebollenrecept in WordPress zetten en publiceren', 'Tekst is klaar; plan was live vóór 23 december', null, null, 200),
-  ('Prijsagent', 'Ontwerp en tien testproducten goedkeuren', 'Noten en zaden tegen De Notenshop', 'Thirza', null, 210),
-  ('Prijsagent', 'Akkoord op privé GitHub-repository graanenzo-prijsagent', null, 'Thirza', null, 220),
-  ('Prijsagent', 'Excel met inkoopprijzen en minimale brutomarge aanleveren', null, 'Thirza', null, 230),
-  ('Prijsagent', 'WooCommerce-sleutels (alleen lezen) instellen', null, null, null, 240),
-  ('Prijsagent', 'Hosting kiezen en partneraccounts bol.com en De Online Drogist regelen', null, 'Thirza', null, 250),
-  ('Prijsagent', 'Prototype bouwen', 'Na goedkeuring van het ontwerp en de repository', null, null, 260)
-) v(project, titel, notitie, wacht_op, datum, volgorde)
-where not exists (select 1 from public.projecten);
+-- De punten zelf staan alleen in de database, niet in deze openbare repository.

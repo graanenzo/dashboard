@@ -5071,7 +5071,7 @@ function arReceptHtml(a) {
       <tbody>${m.regels.map((r) => {
         const deel = Number(r.kg) / totaal;
         return `<tr><td>${esc(r.ingredient)}</td>
-          <td>${r.product ? esc(r.product) : r.vraag ? "" : `<span class="ad-laag">nog geen product</span>`}${r.vraag ? `<span class="ad-laag">${esc(r.vraag)}</span>` : ""}</td>
+          <td>${r.product ? esc(r.product) : r.vraag ? "" : Number(r.kg) === 0 ? "verdampt, telt niet mee" : `<span class="ad-laag">nog geen product</span>`}${r.vraag ? `<span class="ad-laag">${esc(r.vraag)}</span>` : ""}</td>
           ${metHoeveel ? `<td class="n">${hoeveel(r)}</td>` : ""}
           <td class="n">${(deel * 100).toLocaleString("nl-NL", { maximumFractionDigits: 1 })}%</td><td class="n">${g(deel * gram)} g</td>
           <td class="n">${r.prijs == null ? "–" : ikEuro(r.prijs)}</td><td class="n">${r.prijs == null ? "–" : ikEuro(deel * (gram / 1000) * Number(r.prijs))}</td></tr>`;

@@ -700,7 +700,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-23 12:30";
+const VERSIE = "2026-12-23 16:30";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -4794,6 +4794,8 @@ const ar = {
   voorraad: new Map(),
   verkoop: new Map(),
   mengsels: new Map(), // artikel_id → recept (alleen admin)
+  webshop: new Map(), // artikel_id → gekoppelde webshopproducten
+  webshopStand: null, // wanneer de productlijst uit WooCommerce is opgehaald; null = laden lukte niet
   receptOpen: new Set(),
   zoek: "",
   filter: "alle",
@@ -4851,10 +4853,44 @@ async function arLaden() {
     ar.sinds = eerste.data ? new Date(eerste.data.tijd) : isAdmin ? null : new Date(VK_START); // andere accounts lezen de verkopen zelf niet
     const st = await sb.from("v_onbekende_stickers").select("plu, aantal, eerst, laatst, prijzen, hoort_nu_bij").order("laatst", { ascending: false });
     ar.stickers = st.error ? [] : st.data || [];
+    await arWebshopLaden();
     ar.geladen = true;
   } catch (e) {
     melding("Artikelen laden lukte niet: " + (e.message || e), true);
   }
+}
+
+// Welke artikelen op de webshop staan. Lukt dit niet, dan werkt de rest van de lijst gewoon.
+async function arWebshopLaden() {
+  ar.webshop = new Map();
+  ar.webshopStand = null;
+  try {
+    const [koppelingen, producten, sync] = await Promise.all([
+      sbAlles(() => sb.from("webshop_koppeling").select("artikel_id, woo_id").not("woo_id", "is", null).order("id")),
+      sbAlles(() => sb.from("webshop_producten").select("woo_id, naam, status, url").order("woo_id")),
+      sb.from("webshop_producten_sync").select("laatst").maybeSingle(),
+    ]);
+    if (sync.error) throw sync.error;
+    const perWoo = new Map(producten.map((p) => [p.woo_id, p]));
+    for (const k of koppelingen) {
+      const p = perWoo.get(k.woo_id);
+      if (p) ar.webshop.set(k.artikel_id, [...(ar.webshop.get(k.artikel_id) || []), p]);
+    }
+    ar.webshopStand = sync.data && sync.data.laatst;
+  } catch (e) {
+    melding("Webshopkolom laden lukte niet: " + (e.message || e), true);
+  }
+}
+function arWebshopHtml(a) {
+  if (!ar.webshopStand) return `<span title="Webshopgegevens niet geladen">?</span>`;
+  const alle = ar.webshop.get(a.id) || [];
+  const online = alle.filter((p) => p.status === "publish");
+  const namen = (l) => esc(l.map((p) => p.naam).join("\n"));
+  if (online.length) {
+    const tekst = `Ja${online.length > 1 ? ` (${online.length})` : ""}`;
+    return online[0].url ? `<a href="${esc(online[0].url)}" target="_blank" rel="noopener" title="${namen(online)}">${tekst}</a>` : `<span title="${namen(online)}">${tekst}</span>`;
+  }
+  return alle.length ? `<span class="ik-uitleg" title="${namen(alle)}">Concept</span>` : "–";
 }
 
 const arRecepten = (rijen) => new Map((rijen || []).flatMap((m) => m.producten.map((id) => [id, m])));
@@ -4967,9 +5003,10 @@ function arTekenen() {
         <th>PLU</th><th>Naam</th><th>Barcode</th><th>Leverancier</th><th title="Artikelnummer bij de leverancier">Artikelnr</th>
         ${isAdmin ? `<th class="n" title="Inkoopprijs zonder btw, per stuk of per kg">Inkoop<br>ex btw</th>` : ""}
         <th class="n">Prijs</th>${isAdmin ? `<th class="n" title="Verkoopprijs zonder btw min inkoopprijs. Verpakking en tijd zitten er nog niet in.">Marge</th>` : ""}<th>Btw</th><th title="€ 0,25 statiegeld bovenop de prijs">Statie&shy;geld</th><th>Soort</th>
+        <th title="Staat het artikel online op graanenzo.nl? Alleen producten die gekoppeld zijn bij Admin, Webshop.${ar.webshopStand ? ` Webshop opgehaald op ${arDatum(ar.webshopStand)}.` : ""}">Web&shy;shop</th>
         <th class="n">Voor&shy;raad</th><th class="n" title="Laatst verkocht, en het aantal in de laatste 3 maanden">Verkocht</th><th></th>
       </tr></thead>
-      <tbody>${lijst.map(arRij).join("") || `<tr><td colspan="15"><div class="leeg"><strong>Geen artikelen gevonden</strong>${ar.zoek.trim() || ar.soort || ar.leverancier || ar.inactief ? `Er staat ook een zoekwoord, soort, leverancier of "Uitgezet" aan. <button type="button" class="btn stil ar-klein" data-ar="wis">Die uitzetten</button>` : ""}</div></td></tr>`}</tbody>
+      <tbody>${lijst.map(arRij).join("") || `<tr><td colspan="16"><div class="leeg"><strong>Geen artikelen gevonden</strong>${ar.zoek.trim() || ar.soort || ar.leverancier || ar.inactief ? `Er staat ook een zoekwoord, soort, leverancier of "Uitgezet" aan. <button type="button" class="btn stil ar-klein" data-ar="wis">Die uitzetten</button>` : ""}</div></td></tr>`}</tbody>
     </table></div>`}`;
 }
 
@@ -5043,6 +5080,7 @@ function arRij(a) {
       <td><select data-ar-veld="btw" aria-label="Btw">${[0, 9, 21].map((b) => `<option value="${b}" ${Number(a.btw) === b ? "selected" : ""}>${b}%</option>`).join("")}</select></td>
       <td class="n"><input type="checkbox" data-ar-veld="statiegeld" ${Number(a.statiegeld) > 0 ? "checked" : ""} aria-label="Statiegeld € 0,25"></td>
       <td>${sticker ? arSoortNaam(a) : `<select data-ar-veld="soort" aria-label="Soort">${Object.entries(AR_SOORT).map(([k, t]) => `<option value="${k}" ${a.soort === k ? "selected" : ""}>${k === "grondstof" && arLos(a) ? "Los per kg" : t}</option>`).join("")}</select>`}</td>
+      <td>${arWebshopHtml(a)}</td>
       <td class="n">${vr == null ? "–" : ikGetal(vr) + (kg ? " kg" : "")}</td>
       <td class="n">${v ? `${arDatum(v.laatst_verkocht)}<small>${v.aantal_90d != null ? ikGetal(v.aantal_90d) : "0"} in 3 mnd</small>` : "–"}</td>
       <td>${a.actief
@@ -5065,7 +5103,7 @@ function arReceptHtml(a) {
     : arVolgensRecept(a) ? "De inkoopprijs komt uit dit recept en verandert mee met de losse producten." : `De inkoopprijs is met de hand ingevuld; volgens het recept is het ${ikEuro(som)}.`;
   const hoeveel = (r) => r.hoeveelheid == null ? "" : `${ikGetal(r.hoeveelheid)} ${r.eenheid === "schep" && Number(r.hoeveelheid) > 1 ? "scheppen" : r.eenheid}`;
   const metHoeveel = m.regels.some((r) => r.hoeveelheid != null);
-  return `<tr class="ar-recept" data-recept="${a.id}"><td></td><td></td><td colspan="13">
+  return `<tr class="ar-recept" data-recept="${a.id}"><td></td><td></td><td colspan="14">
       <p class="ik-uitleg"><b>${esc(m.naam)}</b> · ${stand}${arReceptGeschat(m) ? ` <b>Geschat:</b> ${GESCHAT_UITLEG.replace(/^H/, "h")}` : ""}</p>
       <table><thead><tr><th>Ingrediënt</th><th>Los product</th>${metHoeveel ? `<th class="n">Recept</th>` : ""}<th class="n">Aandeel</th><th class="n">In ${g(gram)} g</th><th class="n">Inkoop per kg</th><th class="n">Kosten</th></tr></thead>
       <tbody>${m.regels.map((r) => {

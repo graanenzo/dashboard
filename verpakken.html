@@ -670,7 +670,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-23 12:00";
+const VERSIE = "2026-12-23 12:30";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -4791,7 +4791,7 @@ function arTekenen() {
         <th><input type="checkbox" data-ar="alles" aria-label="Alles kiezen"></th>
         <th>PLU</th><th>Naam</th><th>Barcode</th><th>Leverancier</th><th title="Artikelnummer bij de leverancier">Artikelnr</th>
         ${isAdmin ? `<th class="n" title="Inkoopprijs zonder btw, per stuk of per kg">Inkoop<br>ex btw</th>` : ""}
-        <th class="n">Prijs</th><th>Btw</th><th title="€ 0,25 statiegeld bovenop de prijs">Statie&shy;geld</th><th>Soort</th>
+        <th class="n">Prijs</th>${isAdmin ? `<th class="n" title="Verkoopprijs zonder btw min inkoopprijs. Verpakking en tijd zitten er nog niet in.">Marge</th>` : ""}<th>Btw</th><th title="€ 0,25 statiegeld bovenop de prijs">Statie&shy;geld</th><th>Soort</th>
         <th class="n">Voor&shy;raad</th><th class="n" title="Laatst verkocht, en het aantal in de laatste 3 maanden">Verkocht</th><th></th>
       </tr></thead>
       <tbody>${lijst.map(arRij).join("")}</tbody>
@@ -4828,6 +4828,14 @@ function arWinkelcode(a) {
   return basis + ((10 - (som % 10)) % 10);
 }
 
+// Verkoopprijs zonder btw min inkoopprijs (per stuk of per kg).
+function arMargeHtml(a) {
+  const ex = Number(a.prijs) / (1 + Number(a.btw ?? 9) / 100);
+  if (a.inkoopprijs == null || !(ex > 0)) return "–";
+  const m = ex - Number(a.inkoopprijs), pct = (m / ex) * 100;
+  return `${ikEuro(m)}<small class="${pct < MG_LAAG ? "ad-laag" : ""}">${Math.round(pct)}%</small>`;
+}
+
 // Delen twee artikelen één leveranciersnummer, dan staat het bij de tweede alleen in inkoop_bron.
 const arFactuurNr = (a) => (/art\.?\s?nr\.?\s*([\w-]+)/i.exec(a.inkoop_bron || "") || [])[1] || "";
 
@@ -4849,6 +4857,7 @@ function arRij(a) {
       <td><input class="ar-nr" value="${esc(a.leverancier_artnr || "")}" data-ar-veld="leverancier_artnr" placeholder="${esc(arFactuurNr(a))}" ${!a.leverancier_artnr && arFactuurNr(a) ? 'title="Nummer van de factuur; een ander artikel heeft dit nummer ook"' : ""} aria-label="Artikelnummer leverancier"></td>
       ${isAdmin ? `<td class="n"><input class="ar-prijs" value="${a.inkoopprijs != null ? Number(a.inkoopprijs).toFixed(2).replace(".", ",") : ""}" data-ar-veld="inkoopprijs" inputmode="decimal" aria-label="Inkoopprijs zonder btw">${kg ? "/kg" : ""}</td>` : ""}
       <td class="n">${sticker ? ikEuro(a.prijs) : `<input class="ar-prijs" value="${a.prijs != null ? String(a.prijs).replace(".", ",") : ""}" data-ar-veld="prijs" inputmode="decimal" aria-label="Prijs">`}${kg ? "/kg" : ""}</td>
+      ${isAdmin ? `<td class="n ar-marge">${arMargeHtml(a)}</td>` : ""}
       <td><select data-ar-veld="btw" aria-label="Btw">${[0, 9, 21].map((b) => `<option value="${b}" ${Number(a.btw) === b ? "selected" : ""}>${b}%</option>`).join("")}</select></td>
       <td class="n"><input type="checkbox" data-ar-veld="statiegeld" ${Number(a.statiegeld) > 0 ? "checked" : ""} aria-label="Statiegeld € 0,25"></td>
       <td>${sticker ? arSoortNaam(a) : `<select data-ar-veld="soort" aria-label="Soort">${Object.entries(AR_SOORT).map(([k, t]) => `<option value="${k}" ${a.soort === k ? "selected" : ""}>${k === "grondstof" && arLos(a) ? "Los per kg" : t}</option>`).join("")}</select>`}</td>
@@ -4948,7 +4957,11 @@ async function arVeld(el) {
     w = w || null;
   }
   if ((a[veld] ?? null) === w || String(a[veld] ?? "") === String(w ?? "")) return;
-  if (await arBewaar(id, veld, w)) melding(veld === "prijs" ? "Prijs opgeslagen; de kassa's nemen hem binnen 10 minuten over" : "Opgeslagen");
+  const rij = el.closest("tr");
+  const bewaard = await arBewaar(id, veld, w);
+  const cel = rij.querySelector(".ar-marge");
+  if (bewaard && cel) cel.innerHTML = arMargeHtml(a);
+  if (bewaard) melding(veld === "prijs" ? "Prijs opgeslagen; de kassa's nemen hem binnen 10 minuten over" : "Opgeslagen");
 }
 
 async function arActief(ids, actief) {

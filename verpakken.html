@@ -166,6 +166,23 @@ ul.regels li { display: grid; grid-template-columns: 3.4ch 1fr; gap: 10px; align
 .taakform .btn.ok { flex: 0 0 auto; }
 .lijstkop { font-family: var(--font-display); font-weight: 800; font-size: 1.2rem; margin: 24px 0 8px; display: flex; gap: 10px; align-items: baseline; border-bottom: 2px solid var(--ink); padding-bottom: 6px; }
 .lijstkop .telling { font-family: var(--font-body); font-size: 0.85rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+.mb-lijst { display: grid; gap: 6px; }
+.mb-recept { background: var(--paper); border: 1.5px solid var(--line); border-radius: 8px; }
+.mb-recept summary { padding: 12px 14px; font-weight: 700; font-size: 1.05rem; cursor: pointer; }
+.mb-in { padding: 0 14px 14px; }
+.mb-notitie { margin: 0 0 12px; padding: 8px 12px; background: var(--graan-soft); border-radius: 8px; }
+.mb-hoeveel { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-weight: 700; }
+.mb-hoeveel input { width: 6.5em; }
+.mb-in input, .mb-in textarea { font: inherit; padding: 8px 10px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.mb-in table { border-collapse: collapse; width: 100%; max-width: 560px; }
+.mb-in td { padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.mb-in td.n { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+.mb-in tfoot td { font-weight: 700; border-bottom: 0; }
+.mb-in td input { width: 100%; min-width: 0; }
+.mb-in td.mb-kg { width: 8.5em; }
+.mb-in textarea { width: 100%; max-width: 560px; display: block; margin: 4px 0 12px; }
+.mb-knoppen { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.mb-knoppen .btn { flex: 0 0 auto; }
 .gedaan-kop { border-bottom-color: var(--line); color: var(--muted); }
 ul.taken { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .taak { display: flex; align-items: center; gap: 10px; background: var(--paper); border: 1.5px solid var(--line); border-radius: 8px; padding: 4px 8px 4px 0; }
@@ -592,6 +609,11 @@ main.wrap:has(#artikelen:not([hidden])) { max-width: none; }
       <ul class="taken" id="takenOpen"></ul>
       <h2 class="lijstkop gedaan-kop">Gedaan <span class="telling">afgelopen week</span></h2>
       <ul class="taken" id="takenKlaar"></ul>
+      <div id="mengboek">
+        <h2 class="lijstkop">Mengboek</h2>
+        <div class="ik-zoek"><input id="mbZoek" placeholder="Zoek mengsel of ingrediënt" autocomplete="off" aria-label="Zoek in het Mengboek"></div>
+        <div id="mbInhoud"></div>
+      </div>
     </section>
     <section id="schoonmaak" hidden>
       <a class="terug" href="#magazijn">← Alle onderdelen</a>
@@ -1299,12 +1321,127 @@ function route() {
     huidigeSoort = o.id;
     if (!$("taakDatum").value) $("taakDatum").value = vandaagIso();
     takenTekenen();
+    $("mengboek").hidden = o.id !== "mengen";
+    if (o.id === "mengen") mbLaden();
   }
   tegelsTekenen();
   if (!o && !adminHome && $("app") && !$("app").hidden) odLaden();
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
+
+// ---- Mengboek: iedereen die is ingelogd leest, alleen de admin past aan (de database controleert dat ook)
+const MB_GROEPEN = ["Broodmixen", "Pannenkoekenmixen", "Bakmixen", "Seizoensmixen", "Muesli en granola", "Losse noten- en fruitmixen"];
+const mb = { lijst: null, open: new Set(), factor: new Map(), bewerk: null };
+const mbInKg = (m) => m.regels.every((r) => r.eenheid !== "schep" && r.eenheid !== "schepje");
+const mbKg = (r) => (r.kg != null ? Number(r.kg) : Number(r.hoeveelheid) / 1000);
+const mbTotaal = (m) => m.regels.reduce((t, r) => t + mbKg(r), 0);
+const mbGetal = (s) => parseFloat(String(s).replace(",", "."));
+
+// Onder een kilo in gram, want zo wordt het afgewogen.
+function mbGewicht(kg) {
+  const g = kg * 1000;
+  return g < 999.5
+    ? `${g.toLocaleString("nl-NL", { maximumFractionDigits: g < 100 ? 1 : 0 })} g`
+    : `${kg.toLocaleString("nl-NL", { maximumFractionDigits: 2 })} kg`;
+}
+function mbHoeveel(r, factor) {
+  if (r.eenheid !== "schep" && r.eenheid !== "schepje") return mbGewicht(mbKg(r) * factor);
+  const n = Number(r.hoeveelheid) * factor;
+  return `${n.toLocaleString("nl-NL", { maximumFractionDigits: 2 })} ${n > 1 ? { schep: "scheppen", schepje: "schepjes" }[r.eenheid] : r.eenheid}`;
+}
+
+async function mbLaden() {
+  if (mb.bewerk) return;
+  if (!mb.lijst) $("mbInhoud").innerHTML = `<div class="ik-bezig">Mengboek laden…</div>`;
+  const { data, error } = await sb.rpc("mengboek");
+  if (error) {
+    if (!mb.lijst) $("mbInhoud").innerHTML = `<div class="leeg"><strong>Mengboek laden lukte niet</strong>Ververs de pagina om het opnieuw te proberen.</div>`;
+    return;
+  }
+  mb.lijst = (data || []).filter((m) => m.regels);
+  if (!mb.bewerk) mbTekenen();
+}
+
+function mbTekenen() {
+  if (!mb.lijst) return;
+  const woorden = arNorm($("mbZoek").value).split(" ").filter(Boolean);
+  const lijst = mb.lijst.filter((m) => { const t = arNorm(`${m.naam} ${m.regels.map((r) => r.ingredient).join(" ")}`); return woorden.every((w) => t.includes(w)); });
+  const groepen = [...MB_GROEPEN, ...new Set(lijst.map((m) => m.groep).filter((g) => !MB_GROEPEN.includes(g)))];
+  $("mbInhoud").innerHTML = lijst.length ? groepen.map((g) => {
+    const l = lijst.filter((m) => m.groep === g);
+    return l.length ? `<h3>${esc(g)}</h3><div class="mb-lijst">${l.map(mbRecept).join("")}</div>` : "";
+  }).join("") : `<div class="leeg"><strong>Niets gevonden</strong>Zoek op een ander mengsel of ingrediënt.</div>`;
+}
+
+const mbRecept = (m) => `<details class="mb-recept" data-mb="${m.id}" ${mb.open.has(m.id) ? "open" : ""}><summary>${esc(m.naam)}</summary><div class="mb-in">${mb.bewerk === m.id ? mbForm(m) : mbLees(m)}</div></details>`;
+
+function mbTabel(m) {
+  const f = mb.factor.get(m.id) || 1;
+  return `<tbody>${m.regels.map((r) => `<tr><td>${esc(r.ingredient)}</td><td class="n">${mbHoeveel(r, f)}</td></tr>`).join("")}</tbody>
+    ${mbInKg(m) ? `<tfoot><tr><td>Samen</td><td class="n">${mbGewicht(mbTotaal(m) * f)}</td></tr></tfoot>` : ""}`;
+}
+
+function mbLees(m) {
+  const kg = mbInKg(m), f = mb.factor.get(m.id) || 1;
+  const waarde = (kg ? mbTotaal(m) * f : f).toLocaleString("nl-NL", { maximumFractionDigits: 2, useGrouping: false });
+  return `${m.notitie ? `<p class="mb-notitie">${esc(m.notitie)}</p>` : ""}
+    <label class="mb-hoeveel">${kg ? "Ik maak" : "Aantal keer"} <input data-mb-hoeveel inputmode="decimal" value="${waarde}">${kg ? " kg" : ""}</label>
+    <table>${mbTabel(m)}</table>
+    ${isAdmin && m.groep !== "Losse noten- en fruitmixen" ? `<div class="mb-knoppen"><button type="button" class="btn stil" data-mb-doe="bewerk">Recept aanpassen</button></div>` : ""}`;
+}
+
+const mbVeldRij = (r = {}) => `<tr><td><input data-mb-naam value="${esc(r.ingredient || "")}" placeholder="Ingrediënt" aria-label="Ingrediënt"></td>
+  <td class="mb-kg"><input data-mb-kg inputmode="decimal" value="${r.kg != null ? String(Number(r.kg)).replace(".", ",") : ""}" aria-label="Gewicht in kg"></td>
+  <td>kg</td><td><button type="button" class="taak-weg" data-mb-doe="weg" aria-label="Ingrediënt verwijderen">×</button></td></tr>`;
+
+const mbForm = (m) => `<form data-mb-form>
+    <label>Uitleg<textarea data-mb-notitie rows="2">${esc(m.notitie || "")}</textarea></label>
+    <table><tbody>${m.regels.map(mbVeldRij).join("")}</tbody></table>
+    <p class="ik-uitleg" style="margin-top:10px">Bij een nieuw ingrediënt of een andere naam vervalt de inkoopprijs van dit mengsel, tot het ingrediënt aan een product gekoppeld is.</p>
+    <div class="mb-knoppen"><button type="button" class="btn stil" data-mb-doe="erbij">+ Ingrediënt</button>
+      <button type="submit" class="btn ok">Opslaan</button><button type="button" class="btn stil" data-mb-doe="annuleer">Annuleren</button></div>
+  </form>`;
+
+$("mbZoek").addEventListener("input", () => { if (!mb.bewerk) mbTekenen(); });
+$("mbInhoud").addEventListener("toggle", (e) => {
+  const id = e.target.dataset.mb;
+  if (id) mb.open[e.target.open ? "add" : "delete"](id);
+}, true);
+$("mbInhoud").addEventListener("input", (e) => {
+  if (!("mbHoeveel" in e.target.dataset)) return;
+  const el = e.target.closest("[data-mb]"), m = mb.lijst.find((x) => x.id === el.dataset.mb), n = mbGetal(e.target.value);
+  if (!(n > 0)) return;
+  mb.factor.set(m.id, mbInKg(m) ? n / mbTotaal(m) : n);
+  el.querySelector("table").innerHTML = mbTabel(m);
+});
+$("mbInhoud").addEventListener("click", (e) => {
+  const knop = e.target.closest("[data-mb-doe]");
+  if (!knop) return;
+  const doe = knop.dataset.mbDoe;
+  if (doe === "weg") { knop.closest("tr").remove(); return; }
+  if (doe === "erbij") { const b = knop.closest("form").querySelector("tbody"); b.insertAdjacentHTML("beforeend", mbVeldRij()); b.lastElementChild.querySelector("input").focus(); return; }
+  if (doe === "bewerk" && mb.bewerk) { melding("Sla eerst het andere recept op", true); return; }
+  mb.bewerk = doe === "bewerk" ? knop.closest("[data-mb]").dataset.mb : null;
+  mbTekenen();
+});
+$("mbInhoud").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target, m = mb.lijst.find((x) => x.id === mb.bewerk);
+  const regels = [...form.querySelectorAll("tbody tr")]
+    .map((tr) => ({ ingredient: tr.querySelector("[data-mb-naam]").value.trim(), kg: mbGetal(tr.querySelector("[data-mb-kg]").value) }))
+    .filter((r) => r.ingredient || r.kg);
+  if (!regels.length || regels.some((r) => !r.ingredient || !(r.kg > 0))) { melding("Vul bij elk ingrediënt een naam en een gewicht in", true); return; }
+  const knop = form.querySelector("[type=submit]");
+  knop.disabled = true;
+  const { error } = await sb.rpc("mengboek_bewaren", { p_id: m.id, p_gezien: m.bijgewerkt_op, p_notitie: form.querySelector("[data-mb-notitie]").value, p_regels: regels });
+  knop.disabled = false;
+  if (error) { melding("Opslaan lukte niet: " + error.message, true); return; }
+  mb.bewerk = null;
+  mb.factor.delete(m.id);
+  melding("Recept opgeslagen");
+  await mbLaden();
+});
 
 let taken = [];
 let huidigeSoort = "mengen";

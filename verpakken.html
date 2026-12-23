@@ -4759,6 +4759,7 @@ function arGefilterd() {
   let l = ar.lijst.filter((a) => ar.inactief ? !a.actief : a.actief);
   if (ar.soort === "los") l = l.filter(arLos);
   else if (ar.soort === "grondstof") l = l.filter((a) => a.soort === "grondstof" && !arLos(a));
+  else if (ar.soort === "mengsel") l = l.filter((a) => a.soort === "mengsel" || ar.mengsels.has(a.id)); // eigen verpakkingen met een recept
   else if (ar.soort) l = l.filter((a) => a.soort === ar.soort);
   if (ar.leverancier === "geen") l = l.filter((a) => !a.leverancier_id);
   else if (ar.leverancier) l = l.filter((a) => a.leverancier_id === ar.leverancier);
@@ -4831,7 +4832,7 @@ function arTekenen() {
         <th class="n">Prijs</th>${isAdmin ? `<th class="n" title="Verkoopprijs zonder btw min inkoopprijs. Verpakking en tijd zitten er nog niet in.">Marge</th>` : ""}<th>Btw</th><th title="€ 0,25 statiegeld bovenop de prijs">Statie&shy;geld</th><th>Soort</th>
         <th class="n">Voor&shy;raad</th><th class="n" title="Laatst verkocht, en het aantal in de laatste 3 maanden">Verkocht</th><th></th>
       </tr></thead>
-      <tbody>${lijst.map(arRij).join("")}</tbody>
+      <tbody>${lijst.map(arRij).join("") || `<tr><td colspan="15"><div class="leeg"><strong>Geen artikelen gevonden</strong>${ar.zoek.trim() || ar.soort || ar.leverancier || ar.inactief ? `Er staat ook een zoekwoord, soort, leverancier of "Uitgezet" aan. <button type="button" class="btn stil ar-klein" data-ar="wis">Die uitzetten</button>` : ""}</div></td></tr>`}</tbody>
     </table></div>`}`;
 }
 
@@ -5069,6 +5070,7 @@ $("artikelen").addEventListener("click", async (e) => {
     else document.querySelector(`#arInhoud tr[data-recept="${id}"]`)?.remove();
     b.setAttribute("aria-expanded", String(open));
   }
+  if (act === "wis") { ar.zoek = ""; ar.soort = ""; ar.leverancier = ""; ar.inactief = false; ar.gekozen.clear(); arTekenen(); }
   if (act === "filter") { ar.filter = b.dataset.f; ar.gekozen.clear(); arTekenen(); }
   if (act === "nieuw") { ar.nieuw = !ar.nieuw; arTekenen(); if (ar.nieuw) $("arNNaam").focus(); }
   if (act === "nieuw-weg") { ar.nieuw = false; arTekenen(); }

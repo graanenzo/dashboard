@@ -440,6 +440,14 @@ main.wrap:has(#artikelen:not([hidden])) { max-width: none; }
 .ar-tabel select[data-ar-veld="soort"] { max-width: 15ch; }
 #arInhoud nav.tabs { flex-wrap: wrap; }
 .ar-tabel small { display: block; color: var(--muted); }
+.ar-recept-knop { display: block; border: 0; padding: 2px 0; background: none; color: var(--muted); font: inherit; font-size: 0.78rem; text-decoration: underline; cursor: pointer; }
+.ar-recept-knop::before { content: "▸ "; display: inline-block; text-decoration: none; }
+.ar-recept-knop[aria-expanded="true"]::before { content: "▾ "; }
+.ar-recept > td { background: var(--bg); padding: 8px 6px 12px; }
+.ar-recept table { border-collapse: collapse; width: auto; }
+.ar-tabel .ar-recept table :is(th, td):nth-child(n) { padding: 3px 18px 3px 0; min-width: 0; width: auto; border: 0; background: none; white-space: nowrap; }
+.ar-recept table th.n { text-align: right; }
+.ar-recept tfoot td { font-weight: 700; }
 .ar-tabel tr.ar-nieuw { background: var(--graan-soft); }
 .ar-klein { padding: 4px 8px; font-size: 0.8rem; }
 .ar-select { font: inherit; padding: 9px 10px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); }
@@ -4648,6 +4656,8 @@ const ar = {
   lijst: [],
   voorraad: new Map(),
   verkoop: new Map(),
+  mengsels: new Map(), // artikel_id → recept (alleen admin)
+  receptOpen: new Set(),
   zoek: "",
   filter: "alle",
   soort: "",
@@ -4668,6 +4678,7 @@ const AR_FILTERS = [
   { id: "geenprijs", label: "Geen of € 0 prijs" },
   { id: "geencode", label: "Geen barcode" },
   { id: "geeninkoop", label: "Geen inkoopprijs", admin: true },
+  { id: "mengsels", label: "Mengsels", admin: true },
 ];
 const AR_SOORT = { verpakking: "Eigen verpakking", handelsartikel: "Ingekocht", grondstof: "Grondstof", mengsel: "Mengsel" };
 // Grondstof met een PLU = wordt los per kg verkocht (noten, zuidvruchten); zonder PLU = wordt verpakt.
@@ -4685,7 +4696,7 @@ async function arLaden() {
     const lev = await sb.from("leveranciers").select("id, naam").eq("actief", true).order("naam");
     ar.leveranciers = lev.data || [];
     const [lijst, vr, vk, eerste] = await Promise.all([
-      sbAlles(() => sb.from("artikelen").select("id, soort, naam, plu, ean, prijs, btw, actief, uit_kassa, label_verpakking_id, leverancier_id, leverancier_artnr, inkoop_bron, inhoud_tekst, notitie, aangemaakt_op, statiegeld").order("plu", { nullsFirst: false }).order("naam").order("id")),
+      sbAlles(() => sb.from("artikelen").select("id, soort, naam, plu, ean, prijs, btw, actief, uit_kassa, label_verpakking_id, leverancier_id, leverancier_artnr, inkoop_bron, inhoud_tekst, netto_gram, notitie, aangemaakt_op, statiegeld").order("plu", { nullsFirst: false }).order("naam").order("id")),
       sbAlles(() => sb.from("v_voorraad").select("artikel_id, voorraad").order("artikel_id")),
       sbAlles(() => sb.from("v_artikel_verkoop").select("artikel_id, laatst_verkocht, aantal_90d, omzet_90d, bonnen").order("artikel_id")),
       sb.from("verkopen").select("tijd").order("tijd").limit(1).maybeSingle(),
@@ -4693,6 +4704,9 @@ async function arLaden() {
     if (isAdmin) {
       const inkoop = new Map((await sbAlles(() => sb.rpc("inkoopprijzen").order("artikel_id"))).map((p) => [p.artikel_id, p.inkoopprijs]));
       for (const a of lijst) a.inkoopprijs = inkoop.get(a.id) ?? null;
+      const rc = await sb.rpc("mengsel_overzicht");
+      if (rc.error) melding("Recepten van mengsels laden lukte niet: " + rc.error.message, true);
+      ar.mengsels = arRecepten(rc.data);
     }
     ar.lijst = lijst;
     ar.voorraad = new Map(vr.map((v) => [v.artikel_id, Number(v.voorraad)]));
@@ -4703,6 +4717,28 @@ async function arLaden() {
     ar.geladen = true;
   } catch (e) {
     melding("Artikelen laden lukte niet: " + (e.message || e), true);
+  }
+}
+
+const arRecepten = (rijen) => new Map((rijen || []).flatMap((m) => m.producten.map((id) => [id, m])));
+
+// Na een nieuwe inkoopprijs rekent de database de mengsels met dat ingrediënt opnieuw uit.
+async function arMengselsBijwerken() {
+  const [ip, rc] = await Promise.all([sb.rpc("inkoopprijzen").in("artikel_id", [...ar.mengsels.keys()]), sb.rpc("mengsel_overzicht")]);
+  if (ip.error || rc.error) { melding("Mengsels bijwerken lukte niet; klik op Opnieuw laden", true); return; }
+  ar.mengsels = arRecepten(rc.data);
+  const prijs = new Map(ip.data.map((p) => [p.artikel_id, p.inkoopprijs]));
+  for (const id of ar.mengsels.keys()) {
+    const a = ar.lijst.find((x) => x.id === id);
+    if (!a) continue;
+    a.inkoopprijs = prijs.get(id) ?? null;
+    const rij = document.querySelector(`#arInhoud tr[data-id="${id}"]`);
+    if (!rij) continue;
+    const veld = rij.querySelector('[data-ar-veld="inkoopprijs"]');
+    if (veld && veld !== document.activeElement) veld.value = a.inkoopprijs != null ? Number(a.inkoopprijs).toFixed(2).replace(".", ",") : "";
+    rij.querySelector(".ar-marge").innerHTML = arMargeHtml(a);
+    const open = document.querySelector(`#arInhoud tr[data-recept="${id}"]`);
+    if (open) open.outerHTML = arReceptHtml(a);
   }
 }
 
@@ -4738,6 +4774,7 @@ function arGefilterd() {
   if (ar.filter === "dubbel") { const d = arDubbelen(); l = l.filter((a) => d.has(a.id)).sort((x, y) => arNorm(x.naam).localeCompare(arNorm(y.naam))); }
   if (ar.filter === "geenprijs") l = l.filter((a) => a.plu != null && !(Number(a.prijs) > 0));
   if (ar.filter === "geencode") l = l.filter((a) => !a.ean && !a.label_verpakking_id && a.soort !== "grondstof" && !arWinkelcode(a));
+  if (ar.filter === "mengsels") l = l.filter((a) => ar.mengsels.has(a.id));
   if (ar.filter === "geeninkoop") l = l.filter((a) => a.inkoopprijs == null);
   const q = ar.zoek.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (q.length) l = l.filter((a) => q.every((w) => `${a.naam} ${a.plu ?? ""} ${a.ean ?? ""} ${a.leverancier_artnr || arFactuurNr(a)}`.toLowerCase().includes(w)));
@@ -4851,7 +4888,8 @@ function arRij(a) {
       <td>${sticker
           ? `<span title="Naam en prijs komen uit de labelapp">${esc(a.naam)} <span class="chip">label</span></span>`
           : `<input value="${esc(a.naam)}" title="${esc(a.naam)}" data-ar-veld="naam" aria-label="Naam">`}
-          ${a.uit_kassa ? `<span class="chip vandaag" title="${esc(a.notitie || "")}">uit kassa</span>` : ""}</td>
+          ${a.uit_kassa ? `<span class="chip vandaag" title="${esc(a.notitie || "")}">uit kassa</span>` : ""}
+          ${ar.mengsels.has(a.id) ? `<button type="button" class="ar-recept-knop" data-ar="recept" aria-expanded="${ar.receptOpen.has(a.id)}">Mengsel van ${ar.mengsels.get(a.id).regels.length} producten</button>` : ""}</td>
       <td>${sticker ? (a.ean ? `<span class="mono">${esc(a.ean)}</span>` : arWinkelcode(a) ? `<span class="mono stil" title="Winkelcode op het label: PLU en prijs">${arWinkelcode(a)}</span>` : "") : `<input class="ean" value="${esc(a.ean || "")}" data-ar-veld="ean" inputmode="numeric" placeholder="${arWinkelcode(a) || "scan…"}" ${arWinkelcode(a) ? 'title="Winkelcode uit PLU en prijs; de kassa en labelapp maken deze automatisch. Scan alleen als er een fabriekscode op zit."' : ""} aria-label="Barcode">`}</td>
       <td><select data-ar-veld="leverancier_id" aria-label="Leverancier">${arLevOpties(a.leverancier_id)}</select></td>
       <td><input class="ar-nr" value="${esc(a.leverancier_artnr || "")}" data-ar-veld="leverancier_artnr" placeholder="${esc(arFactuurNr(a))}" ${!a.leverancier_artnr && arFactuurNr(a) ? 'title="Nummer van de factuur; een ander artikel heeft dit nummer ook"' : ""} aria-label="Artikelnummer leverancier"></td>
@@ -4867,7 +4905,31 @@ function arRij(a) {
           ? `<button type="button" class="btn stil ar-klein" data-ar="uit">Uitzetten</button>`
           : `<button type="button" class="btn ok ar-klein" data-ar="aan">Aanzetten</button>`}
           ${a.uit_kassa ? `<button type="button" class="btn stil ar-klein" data-ar="klaar" title="Gecontroleerd: label 'uit kassa' weghalen">Klaar</button>` : ""}</td>
-    </tr>`;
+    </tr>${ar.receptOpen.has(a.id) && ar.mengsels.has(a.id) ? arReceptHtml(a) : ""}`;
+}
+
+// Waar een mengsel van gemaakt is, gerekend naar de inhoud van deze verpakking.
+function arReceptHtml(a) {
+  const m = ar.mengsels.get(a.id);
+  const totaal = m.regels.reduce((t, r) => t + Number(r.kg), 0);
+  const gram = Number(a.netto_gram) || 1000;
+  const g = (n) => n.toLocaleString("nl-NL", { maximumFractionDigits: n < 10 ? 1 : 0 });
+  const open = m.regels.filter((r) => r.prijs == null).length;
+  const som = m.regels.reduce((t, r) => t + (Number(r.kg) / totaal) * (gram / 1000) * Number(r.prijs || 0), 0);
+  const stand = m.vraag || open
+    ? `<span class="ad-laag">Nog geen inkoopprijs berekend.</span> ${m.vraag ? esc(m.vraag) : `Bij ${open} ${open === 1 ? "ingrediënt" : "ingrediënten"} ontbreekt een prijs of een antwoord.`}`
+    : /^recept /.test(a.inkoop_bron || "recept ") ? "De inkoopprijs komt uit dit recept en verandert mee met de losse producten." : `De inkoopprijs is met de hand ingevuld; volgens het recept is het ${ikEuro(som)}.`;
+  return `<tr class="ar-recept" data-recept="${a.id}"><td></td><td></td><td colspan="13">
+      <p class="ik-uitleg"><b>${esc(m.naam)}</b> · ${stand}</p>
+      <table><thead><tr><th>Ingrediënt</th><th>Los product</th><th class="n">Aandeel</th><th class="n">In ${g(gram)} g</th><th class="n">Inkoop per kg</th><th class="n">Kosten</th></tr></thead>
+      <tbody>${m.regels.map((r) => {
+        const deel = Number(r.kg) / totaal;
+        return `<tr><td>${esc(r.ingredient)}</td>
+          <td>${r.product ? esc(r.product) : r.vraag ? "" : `<span class="ad-laag">nog geen product</span>`}${r.vraag ? `<span class="ad-laag">${esc(r.vraag)}</span>` : ""}</td>
+          <td class="n">${(deel * 100).toLocaleString("nl-NL", { maximumFractionDigits: 1 })}%</td><td class="n">${g(deel * gram)} g</td>
+          <td class="n">${r.prijs == null ? "–" : ikEuro(r.prijs)}</td><td class="n">${r.prijs == null ? "–" : ikEuro(deel * (gram / 1000) * Number(r.prijs))}</td></tr>`;
+      }).join("")}</tbody>
+      ${m.vraag || open ? "" : `<tfoot><tr><td colspan="5">Samen</td><td class="n">${ikEuro(som)}</td></tr></tfoot>`}</table></td></tr>`;
 }
 
 function arLevOpties(gekozen) {
@@ -4961,6 +5023,7 @@ async function arVeld(el) {
   const bewaard = await arBewaar(id, veld, w);
   const cel = rij.querySelector(".ar-marge");
   if (bewaard && cel) cel.innerHTML = arMargeHtml(a);
+  if (bewaard && veld === "inkoopprijs" && ar.mengsels.size) await arMengselsBijwerken();
   if (bewaard) melding(veld === "prijs" ? "Prijs opgeslagen; de kassa's nemen hem binnen 10 minuten over" : "Opgeslagen");
 }
 
@@ -4999,6 +5062,13 @@ $("artikelen").addEventListener("click", async (e) => {
   if (!b) return;
   const act = b.dataset.ar;
   const tr = b.closest("tr[data-id]");
+  if (act === "recept" && tr) {
+    const id = tr.dataset.id, a = ar.lijst.find((x) => x.id === id);
+    const open = !ar.receptOpen.delete(id);
+    if (open) { ar.receptOpen.add(id); tr.insertAdjacentHTML("afterend", arReceptHtml(a)); }
+    else document.querySelector(`#arInhoud tr[data-recept="${id}"]`)?.remove();
+    b.setAttribute("aria-expanded", String(open));
+  }
   if (act === "filter") { ar.filter = b.dataset.f; ar.gekozen.clear(); arTekenen(); }
   if (act === "nieuw") { ar.nieuw = !ar.nieuw; arTekenen(); if (ar.nieuw) $("arNNaam").focus(); }
   if (act === "nieuw-weg") { ar.nieuw = false; arTekenen(); }

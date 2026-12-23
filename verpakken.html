@@ -721,7 +721,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-23 17:30";
+const VERSIE = "2026-12-23 17:45";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -5427,7 +5427,7 @@ $("artikelen").addEventListener("submit", (e) => { if (e.target.id === "arNieuwF
 
 // ============================================================ Webshopprijzen: meldingen
 // Een nieuwe prijs gaat vanzelf naar WooCommerce (tabel webshop_prijs_wijzigingen, Edge Function
-// woocommerce-prijs-sync). Hier staat wat er is aangepast, wat mislukte en wat op akkoord wacht.
+// woocommerce-prijs-sync). Hier staat wat er is aangepast en wat mislukte.
 // De database geeft deze regels alleen aan beheerders en het admin-account.
 const wp = { lijst: [], open: false, bezig: false };
 
@@ -5435,7 +5435,7 @@ async function wpLaden() {
   if (wp.bezig || $("app").hidden) return;
   const { data, error } = await sb.from("webshop_prijs_wijzigingen")
     .select("id, naam, prijs_oud, prijs_nieuw, actieprijs, status, fout, verwerkt_op")
-    .is("gezien_op", null).in("status", ["wacht", "mislukt", "gelukt"]).order("id", { ascending: false }).limit(200);
+    .is("gezien_op", null).in("status", ["mislukt", "gelukt"]).order("id", { ascending: false }).limit(200);
   if (error) return; // volgende keer opnieuw; de prijzen zelf lopen gewoon door
   wp.lijst = data;
   wpTekenen();
@@ -5444,26 +5444,24 @@ async function wpLaden() {
 function wpTekenen() {
   const el = $("wpMeldingen");
   const deel = (s) => wp.lijst.filter((x) => x.status === s);
-  const wacht = deel("wacht"), mis = deel("mislukt"), ok = deel("gelukt");
+  const mis = deel("mislukt"), ok = deel("gelukt");
   el.hidden = !wp.lijst.length;
-  el.classList.toggle("let-op", !!(wacht.length || mis.length));
+  el.classList.toggle("let-op", mis.length > 0);
   if (!wp.lijst.length) { wp.open = false; el.innerHTML = ""; return; }
   const kop = [
-    wacht.length ? `${wacht.length} ${wacht.length === 1 ? "wacht" : "wachten"} op je akkoord` : "",
     mis.length ? `${mis.length} mislukt` : "",
     ok.length ? `${ok.length} aangepast` : "",
   ].filter(Boolean).join(", ");
-  const open = wp.open || wacht.length > 0 || mis.length > 0;
+  const open = wp.open || mis.length > 0;
   const regel = (x) => `<li data-id="${x.id}">
       <span>${esc(x.naam)}${x.actieprijs != null ? ` <span class="ik-uitleg">actieprijs ${ikEuro(x.actieprijs)} blijft staan</span>` : ""}${x.fout ? ` <span class="fout">${esc(x.fout)}</span>` : ""}</span>
       <span>${ikEuro(x.prijs_oud)} → <b>${ikEuro(x.prijs_nieuw)}</b></span>
-      ${x.status === "wacht" ? `<span>Groot verschil</span><button type="button" class="btn ok ar-klein" data-wp="ja">Aanpassen</button><button type="button" class="btn stil ar-klein" data-wp="nee">Niet aanpassen</button>`
-        : x.status === "mislukt" ? `<span class="fout">Mislukt</span><button type="button" class="btn ok ar-klein" data-wp="opnieuw">Opnieuw proberen</button>` : `<span>Aangepast</span>`}
+      ${x.status === "mislukt" ? `<span class="fout">Mislukt</span><button type="button" class="btn ok ar-klein" data-wp="opnieuw">Opnieuw proberen</button>` : `<span>Aangepast</span>`}
     </li>`;
   el.innerHTML = `<div class="wp-kop"><strong>Webshopprijzen: ${kop}</strong>
-      ${wacht.length || mis.length ? "" : `<button type="button" class="btn stil ar-klein" data-wp="toon" aria-expanded="${open}">${open ? "Verbergen" : "Bekijken"}</button>`}
-      ${ok.length || mis.length ? `<button type="button" class="btn stil ar-klein" data-wp="gezien">Gezien</button>` : ""}</div>
-    ${open ? `<ul>${[...wacht, ...mis, ...ok].map(regel).join("")}</ul>` : ""}`;
+      ${mis.length ? "" : `<button type="button" class="btn stil ar-klein" data-wp="toon" aria-expanded="${open}">${open ? "Verbergen" : "Bekijken"}</button>`}
+      <button type="button" class="btn stil ar-klein" data-wp="gezien">Gezien</button></div>
+    ${open ? `<ul>${[...mis, ...ok].map(regel).join("")}</ul>` : ""}`;
 }
 
 $("wpMeldingen").addEventListener("click", async (e) => {
@@ -5473,12 +5471,11 @@ $("wpMeldingen").addEventListener("click", async (e) => {
   if (act === "toon") { wp.open = !wp.open; wpTekenen(); return; }
   wp.bezig = true; b.disabled = true;
   const { error } = act === "gezien"
-    ? await sb.rpc("webshop_prijs_gezien", { p_ids: wp.lijst.filter((x) => x.status !== "wacht").map((x) => x.id) })
+    ? await sb.rpc("webshop_prijs_gezien", { p_ids: wp.lijst.map((x) => x.id) })
     : await sb.rpc("webshop_prijs_beslis", { p_id: Number(b.closest("li").dataset.id), p_actie: act });
   wp.bezig = false;
   if (error) melding("Lukte niet: " + error.message, true);
-  else if (act === "ja" || act === "opnieuw") { melding("De webshop wordt binnen enkele minuten aangepast"); setTimeout(wpLaden, 75000); }
-  else if (act === "nee") melding("De webshopprijs blijft zoals hij is");
+  else if (act === "opnieuw") { melding("De webshop wordt binnen enkele minuten aangepast"); setTimeout(wpLaden, 75000); }
   await wpLaden();
 });
 setInterval(() => { if (!document.hidden) wpLaden(); }, 120000);

@@ -1,16 +1,15 @@
 // Edge Function "woocommerce-prijs-sync": zet prijswijzigingen uit de artikellijst in WooCommerce.
 // De database zet ze klaar in webshop_prijs_wijzigingen; pg_cron roept deze functie elke minuut aan als er iets openstaat.
-// Een verschil van meer dan 25% wacht op akkoord in het dashboard. Een actieprijs blijft staan.
+// Elke prijs gaat meteen door, bewust ook bij een groot verschil. Een actieprijs blijft staan.
 // Toegang: alleen het geheim uit de Vault (header x-sync-geheim).
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
 const WINKEL = "https://graanenzo.nl";
-const GRENS = 0.25;
 const MAX_POGINGEN = 5;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const bedrag = (v: unknown) => (v === "" || v == null || isNaN(Number(v)) ? null : Math.round(Number(v) * 100) / 100);
 
-type Regel = { id: number; woo_id: number; parent_id: number | null; type: string; naam: string; prijs_nieuw: number; goedgekeurd: boolean; pogingen: number };
+type Regel = { id: number; woo_id: number; parent_id: number | null; type: string; naam: string; prijs_nieuw: number; pogingen: number };
 class Definitief extends Error {}
 
 Deno.serve(async (req) => {
@@ -50,16 +49,13 @@ Deno.serve(async (req) => {
       oud = nu.normaal;
       actie = nu.actie;
       if (oud === nieuw) status = "gelijk";
-      else if (!r.goedgekeurd && (!oud || Math.abs(nieuw - oud) / oud > GRENS)) status = "wacht";
       else {
         geschreven = true;
         nu = await woo(pad, nieuw);
         if (nu.normaal !== nieuw) throw new Error("De webshop heeft de prijs niet overgenomen");
         actie = nu.actie;
       }
-      if (status !== "wacht") {
-        await sb.from("webshop_producten").update({ prijs: nu.prijs, normale_prijs: nu.normaal, actieprijs: nu.actie, gewijzigd_op: nu.gewijzigd }).eq("woo_id", r.woo_id);
-      }
+      await sb.from("webshop_producten").update({ prijs: nu.prijs, normale_prijs: nu.normaal, actieprijs: nu.actie, gewijzigd_op: nu.gewijzigd }).eq("woo_id", r.woo_id);
     } catch (e) {
       fout = String((e as Error).message ?? e);
       status = e instanceof Definitief || r.pogingen >= MAX_POGINGEN ? "mislukt" : "nieuw";

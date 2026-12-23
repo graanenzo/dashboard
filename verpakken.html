@@ -4871,8 +4871,14 @@ function arMargeHtml(a) {
   const ex = Number(a.prijs) / (1 + Number(a.btw ?? 9) / 100);
   if (a.inkoopprijs == null || !(ex > 0)) return "–";
   const m = ex - Number(a.inkoopprijs), pct = (m / ex) * 100;
-  return `${ikEuro(m)}<small class="${pct < MG_LAAG ? "ad-laag" : ""}">${Math.round(pct)}%</small>`;
+  return `${ikEuro(m)}<small class="${pct < MG_LAAG ? "ad-laag" : ""}">${Math.round(pct)}%</small>${arGeschat(a) ? `<small title="${GESCHAT_UITLEG}">geschat</small>` : ""}`;
 }
+
+// Recepten in scheppen: zolang de scheppen niet gewogen zijn, telt elke schep als even zwaar.
+const GESCHAT_UITLEG = "Het recept telt in scheppen; elke schep is als even zwaar gerekend.";
+const arReceptGeschat = (m) => m.regels.some((r) => r.geschat);
+const arVolgensRecept = (a) => /^recept /.test(a.inkoop_bron || "recept ");
+const arGeschat = (a) => ar.mengsels.has(a.id) && arVolgensRecept(a) && arReceptGeschat(ar.mengsels.get(a.id));
 
 // Delen twee artikelen één leveranciersnummer, dan staat het bij de tweede alleen in inkoop_bron.
 const arFactuurNr = (a) => (/art\.?\s?nr\.?\s*([\w-]+)/i.exec(a.inkoop_bron || "") || [])[1] || "";
@@ -4919,18 +4925,21 @@ function arReceptHtml(a) {
   const som = m.regels.reduce((t, r) => t + (Number(r.kg) / totaal) * (gram / 1000) * Number(r.prijs || 0), 0);
   const stand = m.vraag || open
     ? `<span class="ad-laag">Nog geen inkoopprijs berekend.</span> ${m.vraag ? esc(m.vraag) : `Bij ${open} ${open === 1 ? "ingrediënt" : "ingrediënten"} ontbreekt een prijs of een antwoord.`}`
-    : /^recept /.test(a.inkoop_bron || "recept ") ? "De inkoopprijs komt uit dit recept en verandert mee met de losse producten." : `De inkoopprijs is met de hand ingevuld; volgens het recept is het ${ikEuro(som)}.`;
+    : arVolgensRecept(a) ? "De inkoopprijs komt uit dit recept en verandert mee met de losse producten." : `De inkoopprijs is met de hand ingevuld; volgens het recept is het ${ikEuro(som)}.`;
+  const hoeveel = (r) => r.hoeveelheid == null ? "" : `${ikGetal(r.hoeveelheid)} ${r.eenheid === "schep" && Number(r.hoeveelheid) > 1 ? "scheppen" : r.eenheid}`;
+  const metHoeveel = m.regels.some((r) => r.hoeveelheid != null);
   return `<tr class="ar-recept" data-recept="${a.id}"><td></td><td></td><td colspan="13">
-      <p class="ik-uitleg"><b>${esc(m.naam)}</b> · ${stand}</p>
-      <table><thead><tr><th>Ingrediënt</th><th>Los product</th><th class="n">Aandeel</th><th class="n">In ${g(gram)} g</th><th class="n">Inkoop per kg</th><th class="n">Kosten</th></tr></thead>
+      <p class="ik-uitleg"><b>${esc(m.naam)}</b> · ${stand}${arReceptGeschat(m) ? ` <b>Geschat:</b> ${GESCHAT_UITLEG.replace(/^H/, "h")}` : ""}</p>
+      <table><thead><tr><th>Ingrediënt</th><th>Los product</th>${metHoeveel ? `<th class="n">Recept</th>` : ""}<th class="n">Aandeel</th><th class="n">In ${g(gram)} g</th><th class="n">Inkoop per kg</th><th class="n">Kosten</th></tr></thead>
       <tbody>${m.regels.map((r) => {
         const deel = Number(r.kg) / totaal;
         return `<tr><td>${esc(r.ingredient)}</td>
           <td>${r.product ? esc(r.product) : r.vraag ? "" : `<span class="ad-laag">nog geen product</span>`}${r.vraag ? `<span class="ad-laag">${esc(r.vraag)}</span>` : ""}</td>
+          ${metHoeveel ? `<td class="n">${hoeveel(r)}</td>` : ""}
           <td class="n">${(deel * 100).toLocaleString("nl-NL", { maximumFractionDigits: 1 })}%</td><td class="n">${g(deel * gram)} g</td>
           <td class="n">${r.prijs == null ? "–" : ikEuro(r.prijs)}</td><td class="n">${r.prijs == null ? "–" : ikEuro(deel * (gram / 1000) * Number(r.prijs))}</td></tr>`;
       }).join("")}</tbody>
-      ${m.vraag || open ? "" : `<tfoot><tr><td colspan="5">Samen</td><td class="n">${ikEuro(som)}</td></tr></tfoot>`}</table></td></tr>`;
+      ${m.vraag || open ? "" : `<tfoot><tr><td colspan="${metHoeveel ? 6 : 5}">Samen</td><td class="n">${ikEuro(som)}</td></tr></tfoot>`}</table></td></tr>`;
 }
 
 function arLevOpties(gekozen) {
@@ -5269,16 +5278,16 @@ const mgLaag = (a) => a.marge_pct != null && a.marge_pct < MG_LAAG;
 async function mgLaden() {
   const [prijzen, art, verkoop] = await Promise.all([
     sbAlles(() => sb.from("v_prijslijst").select("id, soort, naam, plu, leverancier, grondstof, prijs, kostprijs, marge, marge_pct").eq("actief", true).not("plu", "is", null).order("naam").order("id")),
-    sbAlles(() => sb.from("artikelen").select("id, leverancier_artnr").eq("actief", true).not("plu", "is", null).order("id")),
+    sbAlles(() => sb.from("artikelen").select("id, leverancier_artnr, inkoop_bron").eq("actief", true).not("plu", "is", null).order("id")),
     sbAlles(() => sb.from("v_artikel_verkoop").select("artikel_id, aantal_90d, omzet_90d").order("artikel_id")),
   ]);
-  const nr = new Map(art.map((a) => [a.id, a.leverancier_artnr]));
+  const info = new Map(art.map((a) => [a.id, a]));
   const vkp = new Map(verkoop.map((v) => [v.artikel_id, v]));
   const getal = (x) => (x == null ? null : Number(x));
   mg.lijst = prijzen.map((p) => {
     const v = vkp.get(p.id) || {};
     return { ...p, soort: p.soort === "grondstof" ? "los" : p.soort, prijs: getal(p.prijs), kostprijs: getal(p.kostprijs), marge: getal(p.marge), marge_pct: getal(p.marge_pct),
-      artnr: nr.get(p.id) || null, aantal: Number(v.aantal_90d || 0), omzet: Number(v.omzet_90d || 0) };
+      artnr: info.get(p.id)?.leverancier_artnr || null, geschat: /^recept .*\(geschat\)$/.test(info.get(p.id)?.inkoop_bron || ""), aantal: Number(v.aantal_90d || 0), omzet: Number(v.omzet_90d || 0) };
   });
 }
 
@@ -5331,7 +5340,7 @@ function mgTekenen() {
         <td class="n">${a.kostprijs == null ? "–" : ikEuro(a.kostprijs)}</td>
         <td class="n">${a.prijs == null ? "–" : ikEuro(a.prijs)}${a.soort === "los" ? "/kg" : ""}</td>
         <td class="n">${a.marge == null ? "–" : ikEuro(a.marge)}</td>
-        <td class="n ${mgLaag(a) ? "ad-laag" : ""}">${a.marge_pct == null ? "–" : Math.round(a.marge_pct) + "%"}</td>
+        <td class="n ${mgLaag(a) ? "ad-laag" : ""}">${a.marge_pct == null ? "–" : Math.round(a.marge_pct) + "%"}${a.geschat ? ` <span class="ik-uitleg" title="${GESCHAT_UITLEG}">geschat</span>` : ""}</td>
         <td class="n">${a.aantal ? ikGetal(a.aantal) : ""}</td>
         <td class="n">${a.omzet ? ikEuro(a.omzet) : ""}</td>
       </tr>`).join("")}</tbody></table></div>` : `<div class="leeg"><strong>Niets gevonden</strong>Kies een ander filter of zoek op iets anders.</div>`}`;

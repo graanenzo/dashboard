@@ -721,7 +721,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-23 17:45";
+const VERSIE = "2026-12-23 18:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -4316,7 +4316,19 @@ async function wsLaden() {
     // Catalogusregels met de actuele webshopprijs; koppelingen die (nog) geen webshopproduct hebben houden de laatst betaalde prijs.
     const gekoppeld = cat.filter((c) => c.koppeling_id).map((c) => ({ ...c, web_naam: c.naam, web_prijs: c.webshop_prijs }));
     const bekend = new Set(gekoppeld.map((c) => c.koppeling_id));
-    for (const o of oud) if (!bekend.has(o.koppeling_id)) gekoppeld.push({ ...o, status: "publish", los_van_catalogus: true });
+    // Een oudere of andere productnaam uit bestellingen, waarvan hetzelfde artikel al met een webshopproduct staat, is geen
+    // eigen prijs: de bestellingen tellen mee bij dat product en de regel blijft alleen zichtbaar bij Koppelingen.
+    const online = [...gekoppeld];
+    for (const o of oud) {
+      if (bekend.has(o.koppeling_id)) continue;
+      const zelfde = online.filter((c) => c.artikel_id === o.artikel_id && Number(c.aantal_per_stuk) === Number(o.aantal_per_stuk));
+      const bij = zelfde.find((c) => c.web_naam === o.web_naam) || zelfde[0];
+      if (bij) {
+        bij.bestellingen = Number(bij.bestellingen || 0) + Number(o.bestellingen || 0);
+        if (o.laatst && (!bij.laatst || new Date(o.laatst) > new Date(bij.laatst))) bij.laatst = o.laatst;
+      }
+      gekoppeld.push({ ...o, status: "publish", los_van_catalogus: true, oude_naam: !!bij });
+    }
     ws.concepten_lijst = (await sb.from("webshop_concepten").select("*").order("aangemaakt_op", { ascending: false }).limit(200)).data || [];
     const label = await sbAlles(() => sb.from("artikelen").select("id, naam, plu, prijs, label_verpakkingen!inner(inhoud, actief, product_code)")
       .eq("actief", true).eq("label_verpakkingen.actief", true).order("naam").order("id"));
@@ -4482,7 +4494,7 @@ function wsGewichtVoorstel(p) {
 function wsTekenen() {
   const el = $("wsInhoud"); if (!el) return;
   if (!ws.geladen) { el.innerHTML = `<div class="ik-bezig">Webshop laden…</div>`; return; }
-  const open = ws.prijzen.filter((p) => wsZichtbaar(p) && wsVerschil(p) && !wsAfgehandeld(p)).length;
+  const open = ws.prijzen.filter((p) => !p.oude_naam && wsZichtbaar(p) && wsVerschil(p) && !wsAfgehandeld(p)).length;
   const gewicht = ws.prijzen.filter(wsGewichtVoorstel).length;
   const ongekoppeld = ws.ongekoppeld.filter(wsZichtbaar).length;
   const tabs = `<nav class="tabs sm-tabs" style="padding-top:0">
@@ -4587,14 +4599,14 @@ function wsOverzichtHtml() {
 }
 
 function wsPrijzenHtml() {
-  let lijst = ws.prijzen.filter((p) => wsZichtbaar(p) && p.web_prijs != null && wsVerschil(p));
+  let lijst = ws.prijzen.filter((p) => !p.oude_naam && wsZichtbaar(p) && p.web_prijs != null && wsVerschil(p));
   if (!ws.akkoordTonen) lijst = lijst.filter((p) => !wsAfgehandeld(p));
   if (ws.richting === "duurder") lijst = lijst.filter((p) => wsVerschil(p) > 0);
   if (ws.richting === "goedkoper") lijst = lijst.filter((p) => wsVerschil(p) < 0);
   const q = arNorm(ws.zoek).split(" ").filter(Boolean);
   if (q.length) lijst = lijst.filter((p) => q.every((w) => arNorm(`${p.web_naam} ${p.artikel} ${p.plu ?? ""}`).includes(w)));
   lijst.sort((a, b) => Math.abs(wsVerschil(b) / Number(b.kassa_prijs || 1)) - Math.abs(wsVerschil(a) / Number(a.kassa_prijs || 1)));
-  const gelijk = ws.prijzen.filter((p) => wsZichtbaar(p) && p.web_prijs != null && !wsVerschil(p)).length;
+  const gelijk = ws.prijzen.filter((p) => !p.oude_naam && wsZichtbaar(p) && p.web_prijs != null && !wsVerschil(p)).length;
   ws.zichtbaar = lijst;
   return `
     <p class="ik-uitleg" style="margin:0 0 10px">De kassaprijs is de goede prijs. <b>Nu in webshop</b> is de actuele prijs uit WooCommerce, <b>Moet worden</b> de prijs die je daar invult. Klik <b>Webshop → €</b> om de prijs direct in WooCommerce aan te passen (een actieprijs blijft staan), of <b>Woo</b> om het product in WooCommerce te openen. Klopt de koppeling niet, pas die dan aan bij Koppelingen. ${gelijk} gekoppelde producten hebben al dezelfde prijs.</p>

@@ -481,6 +481,17 @@ ul.ik-regels { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px;
 .vk-legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 .vk-dagen-as { display: flex; justify-content: space-between; margin-top: 4px; }
 .vk-var { display: inline-block; white-space: nowrap; background: var(--graan-soft); border-radius: 6px; padding: 1px 7px; margin: 1px 4px 1px 0; font-size: 0.85rem; }
+.ad-todo-kop { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.ad-groep { margin: 18px 0 6px; font-size: 1rem; font-weight: 700; }
+.ad-groep .telling { color: var(--muted); font-weight: 400; margin-left: 4px; }
+.ad-form { margin: 12px 0; }
+.ad-form select, .ad-form input[type=date] { font: inherit; font-weight: 400; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); width: 100%; }
+.ad-knop { border: 0; background: transparent; color: var(--muted); font-size: 0.85rem; padding: 8px 10px; border-radius: 6px; text-decoration: underline; }
+.ad-knop:hover { color: var(--ink); background: var(--bg); }
+.ik-zoek .ar-check input { flex: none; }
+.ad-laag { color: var(--warn); font-weight: 700; }
+#adKpis { margin-top: 14px; }
+#adTodo { margin-top: 10px; }
 .vk-let { background: var(--graan-soft); border-radius: 8px; padding: 8px 10px; margin: 0 0 10px; }
 </style>
 </head>
@@ -506,6 +517,7 @@ ul.ik-regels { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px;
         <a href="#magazijn" data-afdeling="magazijn">Magazijn</a>
         <a href="#winkel" data-afdeling="winkel">Winkel</a>
         <a href="#restaurant" data-afdeling="restaurant">Restaurant</a>
+        <a href="#admin" data-afdeling="admin" id="adminLink" hidden>Admin</a>
       </nav>
       <span class="live" id="live">Live</span>
       <div class="who"><span id="gebruiker"></span><button id="uitloggen" type="button">Uitloggen</button></div>
@@ -527,6 +539,16 @@ ul.ik-regels { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px;
         </form>
       </section>
       <div class="tegels" id="tegels"></div>
+    </section>
+    <section id="adminhome" aria-label="Admin" hidden>
+      <h1 class="afdelingkop">Admin</h1>
+      <div id="adKpis"></div>
+      <div class="tegels" id="adTegels"></div>
+      <div id="adTodo"></div>
+    </section>
+    <section id="marges" hidden>
+      <a class="terug" href="#admin">← Alle onderdelen</a>
+      <div id="mgInhoud"></div>
     </section>
     <section id="web" hidden>
       <a class="terug" href="#magazijn">← Alle onderdelen</a>
@@ -639,7 +661,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-22 15:00";
+const VERSIE = "2026-12-23 11:30";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -1167,8 +1189,9 @@ const ONDERDELEN = [
   { id: "overige-bestellingen", naam: "Overige bestellingen", uitleg: "Bestellingen van vaste klanten per mail", klaar: true, overig: true },
   { id: "mengen", naam: "Mengen", uitleg: "Mengsels maken en afvinken", klaar: true, taak: true },
   { id: "winkel-inkoop", afdeling: "winkel", naam: "Odin inkoop & voorraad", uitleg: "Odin-levering inlezen en controleren, voorraad tellen", klaar: true, inkoop: true },
-  { id: "winkel-verkoop", afdeling: "winkel", naam: "Verkoop", uitleg: "Omzet, best en minst verkocht, per gewicht, leverancier en soort, en wat niet loopt", klaar: true, verkoop: true },
-  { id: "winkel-webshop", afdeling: "winkel", naam: "Webshop", uitleg: "Webshopverkoop, prijsverschillen met de kassa en koppelingen", klaar: true, webshop: true },
+  { id: "admin-marges", afdeling: "admin", naam: "Marges per product", uitleg: "Inkoop, verkoopprijs en marge, en wat nog gekoppeld moet worden", klaar: true, marges: true },
+  { id: "winkel-verkoop", afdeling: "admin", naam: "Verkoop", uitleg: "Omzet, best en minst verkocht, per gewicht, leverancier en soort, en wat niet loopt", klaar: true, verkoop: true },
+  { id: "winkel-webshop", afdeling: "admin", naam: "Webshop", uitleg: "Webshopverkoop, prijsverschillen met de kassa en koppelingen", klaar: true, webshop: true },
   { id: "winkel-artikelen", afdeling: "winkel", naam: "Artikelen", uitleg: "PLU-lijst van de kassa: prijzen, barcodes, nieuwe producten, opschonen", klaar: true, artikelen: true },
   { id: "winkel-schoonmaak", afdeling: "winkel", naam: "Schoonmaak", uitleg: "Schoonmaakrooster winkel afvinken", klaar: true, schoonmaak: true },
   { id: "restaurant-schoonmaak", afdeling: "restaurant", naam: "Schoonmaak", uitleg: "Schoonmaakrooster bediening afvinken", klaar: true, schoonmaak: true },
@@ -1183,7 +1206,7 @@ function tegelsTekenen() {
     $("tegels").innerHTML = `<div class="leeg"><strong>Het ${AFDELINGEN[huidigeAfdeling].toLowerCase()}-dashboard is nog leeg</strong>Vertel wat jullie hier willen zien of bijhouden, dan richten we het in.</div>`;
     return;
   }
-  $("tegels").innerHTML = lijst.map((o) => `
+  $(huidigeAfdeling === "admin" ? "adTegels" : "tegels").innerHTML = lijst.map((o) => `
     <a class="tegel ${o.klaar ? "" : "later"}" href="#${o.id}">
       <span class="tegel-naam">${o.naam}</span>
       <span class="tegel-uitleg">${o.uitleg}</span>
@@ -1201,6 +1224,8 @@ function tegelsTekenen() {
           ? `<span class="teller-label">Levering · tellen · artikelen</span>`
           : o.artikelen
           ? `<span class="teller-label">Productlijst van de kassa</span>`
+          : o.marges
+          ? `<span class="teller-label">Per product en leverancier</span>`
           : o.verkoop
           ? `<span class="teller-label">Omzet en marge</span>`
           : o.webshop
@@ -1209,13 +1234,17 @@ function tegelsTekenen() {
     </a>`).join("");
 }
 
-const AFDELINGEN = { magazijn: "Magazijn", winkel: "Winkel", restaurant: "Restaurant" };
+const AFDELINGEN = { magazijn: "Magazijn", winkel: "Winkel", restaurant: "Restaurant", admin: "Admin" };
+let isAdmin = false; // account met marges en verkoop (medewerkers.admin); de database controleert dit ook zelf
 let huidigeAfdeling = "magazijn";
 try { if (AFDELINGEN[localStorage.getItem("gz-afdeling")]) huidigeAfdeling = localStorage.getItem("gz-afdeling"); } catch (e) {}
 
 function route() {
-  const h = location.hash.replace("#", "");
-  const o = ONDERDELEN.find((x) => x.id === h);
+  let h = location.hash.replace("#", "");
+  if (!h && isAdmin) h = "admin";
+  let o = ONDERDELEN.find((x) => x.id === h);
+  if (!isAdmin && (h === "admin" || (o && o.afdeling === "admin"))) { h = "winkel"; o = undefined; history.replaceState(null, "", "#winkel"); }
+  if (!isAdmin && huidigeAfdeling === "admin") huidigeAfdeling = "magazijn";
   if (AFDELINGEN[h]) huidigeAfdeling = h;
   if (o) huidigeAfdeling = o.afdeling || "magazijn";
   try { localStorage.setItem("gz-afdeling", huidigeAfdeling); } catch (e) {}
@@ -1224,7 +1253,12 @@ function route() {
   $("merkLink").href = "#" + huidigeAfdeling;
   document.querySelectorAll(".terug").forEach((a) => (a.href = "#" + huidigeAfdeling));
   $("afdelingKop").textContent = naam;
-  $("home").hidden = !!o;
+  const adminHome = !o && huidigeAfdeling === "admin";
+  $("home").hidden = !!o || adminHome;
+  $("adminhome").hidden = !adminHome;
+  if (adminHome) adOpenen();
+  $("marges").hidden = !(o && o.marges);
+  if (o && o.marges) mgOpenen();
   $("web").hidden = !(o && o.id === "webbestellingen");
   $("taken").hidden = !(o && o.taak);
   $("schoonmaak").hidden = !(o && o.schoonmaak);
@@ -1239,18 +1273,18 @@ function route() {
   if (o && o.verkoop) vkOpenen();
   $("webshop").hidden = !(o && o.webshop);
   if (o && o.webshop) wsOpenen();
-  $("binnenkort").hidden = !(o && !o.taak && !o.schoonmaak && !o.mep && !o.overig && !o.inkoop && !o.artikelen && !o.verkoop && !o.webshop && o.id !== "webbestellingen");
+  $("binnenkort").hidden = !(o && !o.taak && !o.schoonmaak && !o.mep && !o.overig && !o.inkoop && !o.artikelen && !o.verkoop && !o.webshop && !o.marges && o.id !== "webbestellingen");
   if (o && o.mep) { mepDatum = mepVandaag(); mepLaden(); }
   if (o && o.schoonmaak) { smAfdeling = o.afdeling; smLaden(); }
   $("sectienaam").textContent = o ? o.naam : naam;
-  if (o && !o.taak && !o.schoonmaak && !o.mep && !o.overig && !o.inkoop && !o.artikelen && !o.verkoop && !o.webshop && o.id !== "webbestellingen") $("binnenkortTitel").textContent = o.naam;
+  if (o && !o.taak && !o.schoonmaak && !o.mep && !o.overig && !o.inkoop && !o.artikelen && !o.verkoop && !o.webshop && !o.marges && o.id !== "webbestellingen") $("binnenkortTitel").textContent = o.naam;
   if (o && o.taak) {
     huidigeSoort = o.id;
     if (!$("taakDatum").value) $("taakDatum").value = vandaagIso();
     takenTekenen();
   }
   tegelsTekenen();
-  if (!o && $("app") && !$("app").hidden) odLaden();
+  if (!o && !adminHome && $("app") && !$("app").hidden) odLaden();
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
@@ -2072,6 +2106,11 @@ async function toonApp(sessie) {
   $("login").hidden = true;
   $("app").hidden = false;
   $("gebruiker").textContent = sessie.user.email;
+  const adm = await sb.rpc("is_admin");
+  isAdmin = adm.data === true;
+  if (adm.error) melding("Rechten ophalen lukte niet. Ververs de pagina om marges en verkoop te zien.", true);
+  $("adminLink").hidden = !isAdmin;
+  document.querySelector('[data-iktab="artikelen"]').hidden = !isAdmin;
   route();
   tegelsTekenen();
   odLaden();
@@ -2113,7 +2152,8 @@ $("loginForm").addEventListener("submit", async (e) => {
     knop.textContent = "Inloggen";
   }
 });
-$("uitloggen").addEventListener("click", async () => { await sb.auth.signOut(); toonLogin(); });
+// Opnieuw laden, zodat cijfers van het vorige account niet in de pagina blijven staan.
+$("uitloggen").addEventListener("click", async () => { await sb.auth.signOut(); location.reload(); });
 
 window.addEventListener("focus", () => { if (!$("app").hidden) { laden(); obLaden(); } });
 
@@ -2172,18 +2212,25 @@ async function ikLaden() {
   const lev = await sb.from("leveranciers").select("id").eq("naam", "Odin").maybeSingle();
   try {
     [art, vr] = await Promise.all([
-      sbAlles(() => sb.from("artikelen").select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad, statiegeld").eq("actief", true).order("naam").order("id")),
+      sbAlles(() => sb.from("artikelen").select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, btw, eigen_voorraad, statiegeld").eq("actief", true).order("naam").order("id")),
       sbAlles(() => sb.from("v_voorraad").select("artikel_id, voorraad").order("artikel_id")),
     ]);
   } catch (e) { melding("Artikelen laden lukte niet: " + (e.message || e), true); return; }
+  const inkoop = new Map();
+  if (isAdmin) {
+    try { for (const p of await sbAlles(() => sb.rpc("inkoopprijzen").order("artikel_id"))) inkoop.set(p.artikel_id, p.inkoopprijs); }
+    catch (e) { melding("Inkoopprijzen laden lukte niet: " + (e.message || e), true); return; }
+  }
+  const metInkoop = (a) => ({ ...a, inkoopprijs: inkoop.get(a.id) ?? null });
+  art = art.map(metInkoop);
   ik.artikelen = art;
   ik.voorraad = new Map(vr.map((v) => [v.artikel_id, Number(v.voorraad)]));
   ik.odinId = lev.data ? lev.data.id : null;
   ik.inactief = [];
   if (ik.odinId) {
     try {
-      ik.inactief = (await sbAlles(() => sb.from("artikelen").select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad, statiegeld").eq("actief", false).eq("leverancier_id", ik.odinId).order("naam").order("id")))
-        .map((a) => ({ ...a, actief: false }));
+      ik.inactief = (await sbAlles(() => sb.from("artikelen").select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, btw, eigen_voorraad, statiegeld").eq("actief", false).eq("leverancier_id", ik.odinId).order("naam").order("id")))
+        .map((a) => ({ ...metInkoop(a), actief: false }));
     } catch (e) { /* alleen nodig voor het filter Gedeactiveerd */ }
   }
   ik.geladen = true;
@@ -3126,7 +3173,7 @@ async function ikNieuwOdinArtikel() {
   const { data, error } = await sb.from("artikelen").insert({
     soort: "handelsartikel", naam, ean, prijs, plu, btw: 9, eigen_voorraad: true,
     leverancier_id: ik.odinId, leverancier_artnr: nr, notitie: "Met de hand toegevoegd bij Odin-artikelen",
-  }).select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, inkoopprijs, btw, eigen_voorraad, statiegeld").single();
+  }).select("id, soort, naam, ean, plu, prijs, leverancier_id, leverancier_artnr, besteleenheid, inhoud_tekst, netto_gram, adviesprijs, btw, eigen_voorraad, statiegeld").single();
   if (error) { melding(/ean_uniek|duplicate/.test(error.message) ? "Deze barcode of dit Odin-nummer bestaat al" : "Opslaan lukte niet: " + error.message, true); return; }
   ik.artikelen.push(data);
   ik.artikelen.sort((x, y) => x.naam.localeCompare(y.naam));
@@ -4270,7 +4317,7 @@ function wsOverzichtHtml() {
     <h3 style="margin:14px 0 6px">Meest verkocht in de webshop</h3>
     ${top.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel"><thead><tr><th>Product</th><th class="n">Aantal</th><th class="n">Bestellingen</th><th class="n">Omzet</th></tr></thead><tbody>
       ${top.map((r) => `<tr><td>${esc(r.naam)}${r.soort === "web" ? ` <span class="ik-uitleg">(niet gekoppeld)</span>` : ""}</td><td class="n">${vkAantal(r)}</td><td class="n">${r.bonnen}</td><td class="n"><span class="vk-staaf" style="width:${Math.max(2, Math.round(Number(r.omzet) / maxT * 80))}px"></span>${ikEuro(r.omzet)}</td></tr>`).join("")}
-    </tbody></table></div><p class="ik-uitleg">Alle producten, marge en vergelijking met de winkel: Winkel → Verkoop, kanaal Webshop.</p>` : `<div class="leeg"><strong>Geen webbestellingen in deze periode</strong></div>`}`;
+    </tbody></table></div><p class="ik-uitleg">Alle producten, marge en vergelijking met de winkel: Admin → Verkoop, kanaal Webshop.</p>` : `<div class="leeg"><strong>Geen webbestellingen in deze periode</strong></div>`}`;
 }
 
 function wsPrijzenHtml() {
@@ -4636,7 +4683,7 @@ async function arLaden() {
     ar.lijst = lijst;
     ar.voorraad = new Map(vr.map((v) => [v.artikel_id, Number(v.voorraad)]));
     ar.verkoop = new Map(vk.map((v) => [v.artikel_id, v]));
-    ar.sinds = eerste.data ? new Date(eerste.data.tijd) : null;
+    ar.sinds = eerste.data ? new Date(eerste.data.tijd) : isAdmin ? null : new Date(VK_START); // andere accounts lezen de verkopen zelf niet
     const st = await sb.from("v_onbekende_stickers").select("plu, aantal, eerst, laatst, prijzen, hoort_nu_bij").order("laatst", { ascending: false });
     ar.stickers = st.error ? [] : st.data || [];
     ar.geladen = true;
@@ -4950,6 +4997,248 @@ $("artikelen").addEventListener("input", (e) => {
 });
 $("artikelen").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.dataset.arVeld) { e.preventDefault(); e.target.blur(); } });
 $("artikelen").addEventListener("submit", (e) => { if (e.target.id === "arNieuwForm") arNieuw(e); });
+
+// ============================================================ Admin
+// Alleen voor het admin-account: kerncijfers, marges per product en de to-dolijst.
+const ad = { kpi: null, kpiFout: false, todo: null, bewerk: null, weg: null, klaarOpen: false, nieuw: false };
+
+async function adOpenen() {
+  adTekenen();
+  await Promise.all([adCijfersLaden(), adTodoLaden()]);
+}
+
+async function adCijfersLaden() {
+  const nu = new Date();
+  const maand = new Date(nu.getFullYear(), nu.getMonth(), 1);
+  const van = maand < VK_START ? new Date(VK_START) : maand;
+  try {
+    const [rijen] = await Promise.all([
+      sbAlles(() => sb.rpc("verkoop_overzicht", { p_van: van.toISOString(), p_tot: nu.toISOString(), p_kanaal: "alles" }).order("omzet_ex", { ascending: false }).order("naam")),
+      mgLaden(),
+    ]);
+    ad.kpi = { van, t: vkTotaal(rijen) };
+    ad.kpiFout = false;
+  } catch (e) {
+    ad.kpiFout = true;
+    melding("Cijfers laden lukte niet: " + (e.message || e), true);
+  }
+  adKpisTekenen();
+}
+
+function adKpisTekenen() {
+  if (!ad.kpi || !mg.lijst) { $("adKpis").innerHTML = ad.kpiFout ? `<div class="leeg"><strong>Cijfers laden lukte niet</strong>Ververs de pagina om het opnieuw te proberen.</div>` : `<div class="ik-bezig">Cijfers laden…</div>`; return; }
+  const { t, van } = ad.kpi;
+  const verkocht = mg.lijst.filter((a) => a.aantal);
+  const met = verkocht.filter((a) => a.kostprijs != null).length;
+  const laag = mg.lijst.filter(mgLaag).length;
+  $("adKpis").innerHTML = `
+    <div class="vk-kpis">
+      <div class="vk-kpi"><b>${ikEuro(t.omzet_ex)}</b><span>Omzet ex btw sinds ${arDatum(van)}, winkel en webshop</span></div>
+      <div class="vk-kpi"><b>${t.marge == null ? "–" : ikEuro(t.marge)}</b><span>Marge${t.margePct == null ? "" : ` · ${vkPct(t.margePct)}`}, bekend voor ${vkPct(t.dekking)} van de omzet</span></div>
+      <div class="vk-kpi"><b>${met} van ${verkocht.length}</b><span>verkochte producten met een inkoopprijs</span></div>
+      <div class="vk-kpi"><b>${laag}</b><span>producten met minder dan ${MG_LAAG}% marge</span></div>
+    </div>`;
+}
+
+function adTekenen() { adKpisTekenen(); adTodoTekenen(); }
+
+// ---- To-dolijst
+async function adTodoLaden() {
+  const { data, error } = await sb.from("projecten").select("*").order("volgorde").order("aangemaakt_op");
+  if (error) { melding("To-dolijst laden lukte niet: " + error.message, true); return; }
+  ad.todo = data;
+  adTodoTekenen();
+}
+
+const adKortDatum = (iso) => new Date(iso + "T12:00").toLocaleDateString("nl-NL", { day: "numeric", month: "short" });
+
+function adFormHtml(t) {
+  const projecten = [...new Set((ad.todo || []).map((x) => x.project))];
+  return `
+    <form class="taakform ad-form" data-adform="${t ? t.id : "nieuw"}" autocomplete="off">
+      <label class="veld breed">Wat moet er gebeuren?<input name="titel" required value="${esc(t ? t.titel : "")}"></label>
+      <label class="veld">Project<input name="project" list="adProjecten" value="${esc(t ? t.project : "")}" placeholder="Bijv. Webshop"></label>
+      <label class="veld">Uiterlijk<input name="datum" type="date" value="${t && t.datum ? t.datum : ""}"></label>
+      <label class="veld">Wacht op<input name="wacht_op" value="${esc((t && t.wacht_op) || "")}" placeholder="Naam"></label>
+      <label class="veld breed">Notitie<input name="notitie" value="${esc((t && t.notitie) || "")}"></label>
+      <button class="btn ok" type="submit">${t ? "Opslaan" : "Toevoegen"}</button>
+      <button class="btn stil" type="button" data-ad="annuleer">Annuleren</button>
+      <datalist id="adProjecten">${projecten.map((p) => `<option value="${esc(p)}"></option>`).join("")}</datalist>
+    </form>`;
+}
+
+function adRegel(t) {
+  if (ad.bewerk === t.id) return `<li>${adFormHtml(t)}</li>`;
+  const laat = t.datum && !t.klaar_op && t.datum < vandaagIso();
+  return `
+    <li class="taak ${t.klaar_op ? "klaar" : ""} ${ad.weg === t.id ? "bevestig" : ""}">
+      <label><input type="checkbox" data-adklaar="${t.id}" ${t.klaar_op ? "checked" : ""}>
+        <span class="taak-tekst"><span class="taak-naam">${esc(t.titel)}</span>
+          ${!t.klaar_op && t.wacht_op ? `<span class="chip over">wacht op ${esc(t.wacht_op)}</span>` : ""}
+          ${!t.klaar_op && t.datum ? `<span class="chip ${laat ? "te-laat" : ""}">${laat ? "was " : ""}${adKortDatum(t.datum)}</span>` : ""}
+          ${t.notitie ? `<span class="taak-sub">${esc(t.notitie)}</span>` : ""}</span></label>
+      ${t.klaar_op ? "" : `<button type="button" class="ad-knop" data-ad="bewerk" data-id="${t.id}" aria-label="${esc(t.titel)} wijzigen">Wijzig</button>`}
+      <button type="button" class="taak-weg" data-ad="weg" data-id="${t.id}" aria-label="${esc(t.titel)} verwijderen">${ad.weg === t.id ? "Verwijderen?" : "×"}</button>
+    </li>`;
+}
+
+function adTodoTekenen() {
+  const el = $("adTodo");
+  if (!ad.todo) { el.innerHTML = `<h2 class="lijstkop">To do</h2><div class="ik-bezig">To-dolijst laden…</div>`; return; }
+  const open = ad.todo.filter((t) => !t.klaar_op);
+  const klaar = ad.todo.filter((t) => t.klaar_op).sort((a, b) => b.klaar_op.localeCompare(a.klaar_op));
+  const groepen = new Map();
+  for (const t of open) { if (!groepen.has(t.project)) groepen.set(t.project, []); groepen.get(t.project).push(t); }
+  el.innerHTML = `
+    <h2 class="lijstkop ad-todo-kop">To do <span class="telling">${open.length} open</span></h2>
+    ${ad.nieuw ? adFormHtml(null) : `<button type="button" class="btn stil" data-ad="nieuw">+ Toevoegen</button>`}
+    ${open.length ? [...groepen].map(([p, l]) => `<h3 class="ad-groep">${esc(p)} <span class="telling">${l.length}</span></h3><ul class="taken">${l.map(adRegel).join("")}</ul>`).join("") : `<p class="taak-leeg">Alles is klaar.</p>`}
+    ${klaar.length ? `<details id="adKlaar" ${ad.klaarOpen ? "open" : ""}><summary class="ad-groep">Klaar <span class="telling">${klaar.length}</span></summary><ul class="taken">${klaar.map(adRegel).join("")}</ul></details>` : ""}`;
+}
+
+$("adTodo").addEventListener("toggle", (e) => { if (e.target.id === "adKlaar") ad.klaarOpen = e.target.open; }, true);
+$("adTodo").addEventListener("click", async (e) => {
+  const k = e.target.closest("[data-ad]");
+  if (!k) return;
+  const { ad: actie, id } = k.dataset;
+  if (actie === "weg" && ad.weg === id) {
+    const { error } = await sb.from("projecten").delete().eq("id", id);
+    if (error) { melding("Verwijderen lukte niet: " + error.message, true); return; }
+    ad.todo = ad.todo.filter((t) => t.id !== id);
+    ad.weg = null;
+  } else {
+    ad.weg = actie === "weg" ? id : null;
+    ad.bewerk = actie === "bewerk" ? id : null;
+    ad.nieuw = actie === "nieuw";
+  }
+  adTodoTekenen();
+  const veld = $("adTodo").querySelector("[data-adform] input");
+  if (veld) veld.focus();
+});
+$("adTodo").addEventListener("change", async (e) => {
+  const id = e.target.dataset.adklaar;
+  if (!id) return;
+  const klaar_op = e.target.checked ? new Date().toISOString() : null;
+  const { error } = await sb.from("projecten").update({ klaar_op }).eq("id", id);
+  if (error) melding("Opslaan lukte niet: " + error.message, true);
+  else ad.todo.find((t) => t.id === id).klaar_op = klaar_op;
+  adTodoTekenen();
+});
+$("adTodo").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = e.target.dataset.adform;
+  const v = Object.fromEntries([...new FormData(e.target)].map(([k, w]) => [k, w.trim() || null]));
+  if (!v.titel) return;
+  v.project = v.project || "Overig";
+  const knop = e.target.querySelector("[type=submit]");
+  knop.disabled = true;
+  const { data, error } = await (id === "nieuw" ? sb.from("projecten").insert(v) : sb.from("projecten").update(v).eq("id", id)).select().single();
+  knop.disabled = false;
+  if (error) { melding("Opslaan lukte niet: " + error.message, true); return; }
+  if (id === "nieuw") ad.todo.push(data); else ad.todo = ad.todo.map((t) => (t.id === id ? data : t));
+  ad.nieuw = false; ad.bewerk = null;
+  adTodoTekenen();
+});
+
+// ---- Marges per product (v_prijslijst: verpakkingen rekenen via de grondstof, de rest via de eigen inkoopprijs)
+const MG_LAAG = 30;
+const MG_FILTERS = [["alle", "Alle"], ["geen", "Geen inkoopprijs"], ["laag", `Marge onder ${MG_LAAG}%`], ["geenlev", "Zonder leverancier"], ["geennr", "Zonder artikelnummer"]];
+const mg = { lijst: null, zoek: "", filter: "alle", lev: "", verkocht: true, sort: { key: "omzet", dir: -1 } };
+const mgLaag = (a) => a.marge_pct != null && a.marge_pct < MG_LAAG;
+
+async function mgLaden() {
+  const [prijzen, art, verkoop] = await Promise.all([
+    sbAlles(() => sb.from("v_prijslijst").select("id, soort, naam, plu, leverancier, grondstof, prijs, kostprijs, marge, marge_pct").eq("actief", true).not("plu", "is", null).order("naam").order("id")),
+    sbAlles(() => sb.from("artikelen").select("id, leverancier_artnr").eq("actief", true).not("plu", "is", null).order("id")),
+    sbAlles(() => sb.from("v_artikel_verkoop").select("artikel_id, aantal_90d, omzet_90d").order("artikel_id")),
+  ]);
+  const nr = new Map(art.map((a) => [a.id, a.leverancier_artnr]));
+  const vkp = new Map(verkoop.map((v) => [v.artikel_id, v]));
+  const getal = (x) => (x == null ? null : Number(x));
+  mg.lijst = prijzen.map((p) => {
+    const v = vkp.get(p.id) || {};
+    return { ...p, soort: p.soort === "grondstof" ? "los" : p.soort, prijs: getal(p.prijs), kostprijs: getal(p.kostprijs), marge: getal(p.marge), marge_pct: getal(p.marge_pct),
+      artnr: nr.get(p.id) || null, aantal: Number(v.aantal_90d || 0), omzet: Number(v.omzet_90d || 0) };
+  });
+}
+
+async function mgOpenen() {
+  mgTekenen();
+  try { await mgLaden(); } catch (e) {
+    melding("Marges laden lukte niet: " + (e.message || e), true);
+    if (!mg.lijst) $("mgInhoud").innerHTML = `<div class="leeg"><strong>Marges laden lukte niet</strong>Ververs de pagina om het opnieuw te proberen.</div>`;
+    return;
+  }
+  mgTekenen();
+}
+
+function mgTekenen() {
+  const el = $("mgInhoud");
+  if (!mg.lijst) { el.innerHTML = `<div class="ik-bezig">Marges laden…</div>`; return; }
+  const basis = mg.lijst.filter((a) => (!mg.verkocht || a.aantal > 0) && (!mg.lev || (a.leverancier || VK_GEEN_LEV) === mg.lev));
+  // Een verpakking krijgt leverancier en artikelnummer via de grondstof.
+  const test = { alle: () => true, geen: (a) => a.kostprijs == null, laag: mgLaag, geenlev: (a) => !a.leverancier && !a.grondstof, geennr: (a) => !a.artnr && !a.grondstof };
+  const woorden = arNorm(mg.zoek).split(" ").filter(Boolean);
+  const { key, dir } = mg.sort;
+  const lijst = basis.filter(test[mg.filter])
+    .filter((a) => woorden.every((w) => arNorm(`${a.naam} ${a.plu} ${a.leverancier || ""} ${a.artnr || ""}`).includes(w)))
+    .sort((a, b) => {
+      const x = a[key], y = b[key];
+      if (x == null || y == null) return (x == null) - (y == null); // onbekend onderaan
+      return (typeof x === "string" ? x.localeCompare(y, "nl") : x - y) * dir;
+    });
+  const levs = [...new Set(mg.lijst.map((a) => a.leverancier).filter(Boolean))].sort((a, b) => a.localeCompare(b, "nl"));
+  const kop = (k, label, n = true) => `<th class="${n ? "n" : ""}${key === k ? " actief" : ""}" data-vks="${k}" title="Sorteren">${label}${key === k ? (dir < 0 ? " ↓" : " ↑") : ""}</th>`;
+  el.innerHTML = `
+    <div class="ik-zoek">
+      <input id="mgZoek" placeholder="Zoek product, PLU, leverancier of artikelnummer" value="${esc(mg.zoek)}" autocomplete="off">
+      <select id="mgLev" class="ar-select" aria-label="Leverancier"><option value="">Alle leveranciers</option>
+        ${levs.map((l) => `<option ${mg.lev === l ? "selected" : ""}>${esc(l)}</option>`).join("")}
+        <option value="${VK_GEEN_LEV}" ${mg.lev === VK_GEEN_LEV ? "selected" : ""}>Zonder leverancier</option></select>
+      <label class="ar-check"><input type="checkbox" id="mgVerkocht" ${mg.verkocht ? "checked" : ""}> Alleen verkocht in 90 dagen</label>
+    </div>
+    <nav class="tabs sm-tabs" style="padding-top:0;flex-wrap:wrap">
+      ${MG_FILTERS.map(([id, l]) => `<button type="button" data-mg="${id}" aria-pressed="${mg.filter === id}">${l} <span class="n">${basis.filter(test[id]).length}</span></button>`).join("")}
+    </nav>
+    <p class="ik-uitleg" style="margin:0 0 10px">Marge is de verkoopprijs zonder btw min de inkoopprijs. Verpakking en tijd zitten er nog niet in. Verkocht telt de kassa, niet de webshop.</p>
+    ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
+      <thead><tr>${kop("naam", "Product", false)}${kop("soort", "Soort", false)}${kop("leverancier", "Leverancier", false)}${kop("artnr", "Artikelnr", false)}${kop("kostprijs", "Inkoop")}${kop("prijs", "Verkoop")}${kop("marge", "Marge")}${kop("marge_pct", "Marge %")}${kop("aantal", "Verkocht 90 d")}${kop("omzet", "Omzet 90 d")}</tr></thead>
+      <tbody>${lijst.map((a) => `<tr>
+        <td>${esc(a.naam)} <span class="ik-uitleg">${a.plu}</span></td>
+        <td>${esc(VK_SOORT[a.soort] || a.soort)}</td>
+        <td>${a.leverancier ? esc(a.leverancier) : a.grondstof ? `<span class="ik-uitleg">via ${esc(a.grondstof)}</span>` : `<span class="ik-uitleg">niet ingevuld</span>`}</td>
+        <td class="mono">${a.artnr ? esc(a.artnr) : ""}</td>
+        <td class="n">${a.kostprijs == null ? "–" : ikEuro(a.kostprijs)}</td>
+        <td class="n">${a.prijs == null ? "–" : ikEuro(a.prijs)}${a.soort === "los" ? "/kg" : ""}</td>
+        <td class="n">${a.marge == null ? "–" : ikEuro(a.marge)}</td>
+        <td class="n ${mgLaag(a) ? "ad-laag" : ""}">${a.marge_pct == null ? "–" : Math.round(a.marge_pct) + "%"}</td>
+        <td class="n">${a.aantal ? ikGetal(a.aantal) : ""}</td>
+        <td class="n">${a.omzet ? ikEuro(a.omzet) : ""}</td>
+      </tr>`).join("")}</tbody></table></div>` : `<div class="leeg"><strong>Niets gevonden</strong>Kies een ander filter of zoek op iets anders.</div>`}`;
+}
+
+$("marges").addEventListener("click", (e) => {
+  const f = e.target.closest("[data-mg]");
+  const k = e.target.closest("[data-vks]");
+  if (f) mg.filter = f.dataset.mg;
+  else if (k) mg.sort = { key: k.dataset.vks, dir: mg.sort.key === k.dataset.vks ? -mg.sort.dir : ["naam", "soort", "leverancier", "artnr", "marge_pct"].includes(k.dataset.vks) ? 1 : -1 };
+  else return;
+  mgTekenen();
+});
+$("marges").addEventListener("change", (e) => {
+  if (e.target.id === "mgLev") mg.lev = e.target.value;
+  else if (e.target.id === "mgVerkocht") mg.verkocht = e.target.checked;
+  else return;
+  mgTekenen();
+});
+$("marges").addEventListener("input", (e) => {
+  if (e.target.id !== "mgZoek") return;
+  mg.zoek = e.target.value;
+  const pos = e.target.selectionStart;
+  mgTekenen();
+  $("mgZoek").focus();
+  $("mgZoek").setSelectionRange(pos, pos);
+});
 
 sb.auth.getSession().then(({ data }) => (data.session ? toonApp(data.session) : toonLogin()));
 </script>

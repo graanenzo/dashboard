@@ -495,8 +495,15 @@ main.wrap:has(#artikelen:not([hidden])) { max-width: none; }
 .vk-staaf { display: inline-block; height: 8px; border-radius: 4px; background: var(--graan); vertical-align: middle; margin-right: 6px; }
 .vk-chip { display: inline-flex; gap: 6px; align-items: center; background: var(--graan-soft); border-radius: 999px; padding: 4px 10px; font-weight: 700; font-size: 0.85rem; }
 .vk-chip button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 0 2px; }
-.vk-filters label { display: inline-flex; gap: 6px; align-items: center; font-weight: 700; font-size: 0.9rem; }
-.vk-filters select { font: inherit; font-weight: 400; padding: 7px 9px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); max-width: 240px; }
+.vk-keuze { position: relative; }
+.vk-keuze-knop { display: inline-flex; gap: 6px; align-items: center; font: inherit; font-size: 0.9rem; padding: 7px 10px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); cursor: pointer; }
+.vk-keuze-knop.actief { border-color: var(--graan); background: var(--graan-soft); }
+.vk-keuze-knop::after { content: "▾"; color: var(--muted); }
+.vk-keuze-lijst { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 100%; width: max-content; max-width: min(340px, 90vw); max-height: 360px; overflow-y: auto; padding: 6px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--paper); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
+.vk-keuze-lijst label { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 6px; font-size: 0.9rem; cursor: pointer; }
+.vk-keuze-lijst label:hover { background: var(--graan-soft); }
+.vk-keuze-lijst label span { margin-left: auto; padding-left: 12px; color: var(--muted); }
+@media (max-width: 600px) { .vk-keuze { width: 100%; } .vk-keuze-knop { width: 100%; justify-content: space-between; } }
 .vk-filtertag { display: inline-block; background: var(--graan-soft); border-radius: 999px; padding: 1px 8px; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
 .vk-dagen-kaart { background: var(--paper); border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
 .vk-dagen-kop { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 8px; }
@@ -711,7 +718,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-24 14:00";
+const VERSIE = "2026-12-24 15:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3668,13 +3675,15 @@ const vk = {
   kanaal: (() => { try { return localStorage.getItem("gz-vk-kanaal") || "alles"; } catch (e) { return "alles"; } })(), // alles | winkel | web
   sort: { key: "omzet_ex", dir: -1 },
   zoek: "",
-  f: {},             // gekozen filters (VK_FILTERS): id -> waarde; ontbreekt of "" = alles
+  f: {},             // gekozen filters (VK_FILTERS): id -> Set van aangevinkte waarden; ontbreekt of leeg = alles
+  open: null,        // id van het filter waarvan de keuzelijst openstaat
   traag: "0",        // Loopt niet: max. aantal verkocht in de periode
   nieuwWeg: true,    // Loopt niet: artikelen die pas in de periode zijn aangemaakt overslaan
   voorraad: "",      // Loopt niet: "" = alles | geen = 0, minder of niet bijgehouden | wel
   gekozen: new Set(), // Loopt niet: aangevinkt om uit te zetten (artikel_id)
   ingredient: new Set(), // artikelen die in een recept uit het mengboek zitten
   rijen: [],
+  nul: [],           // actieve kassa-artikelen zonder verkoop in de periode, in de vorm van rijen (nul: true)
   dagen: [],         // omzet per dag (verkoop_per_dag)
   info: null,        // artikel_id -> { productgroep, aangemaakt_op }; null = laden mislukt
   web: null,         // artikel_ids die online op de webshop staan; null = laden mislukt
@@ -3772,9 +3781,9 @@ function vkAanvullen(rijen) {
   return rijen;
 }
 
-// Margeklasse; regels zonder artikel hebben geen klasse (daar valt geen inkoopprijs in te vullen).
+// Margeklasse; geen klasse voor regels zonder artikel (daar valt geen inkoopprijs in te vullen) en onverkochte artikelen (geen marge gemaakt).
 function vkMargeKlasse(r) {
-  if (!r.artikel_id) return "";
+  if (!r.artikel_id || r.nul) return "";
   if (r.inkoop == null) return "geen";
   const ex = Number(r.omzet_ex_met_inkoop);
   if (!(ex > 0)) return "";
@@ -3782,7 +3791,7 @@ function vkMargeKlasse(r) {
   return p < 0.35 ? "laag" : p < 0.5 ? "midden" : "hoog";
 }
 const VK_MARGE_KLASSE = { laag: "Onder 35%", midden: "35 tot 50%", hoog: "50% of meer", geen: "Inkoopprijs ontbreekt" };
-const VK_KEER = { weinig: "1 of 2 keer", midden: "3 tot 9 keer", vaak: "10 keer of vaker" };
+const VK_KEER = { nul: "0 keer", weinig: "1 of 2 keer", midden: "3 tot 9 keer", vaak: "10 keer of vaker" };
 const vkVolgorde = (lijst) => (a, b) => lijst.indexOf(a) - lijst.indexOf(b);
 const vkOpNaam = (naam) => (a, b) => naam(a).localeCompare(naam(b), "nl");
 // Alle filters: waarde per rij, naam van een waarde en volgorde in de keuzelijst.
@@ -3793,16 +3802,20 @@ const VK_FILTERS = [
   { id: "lev", label: "Leverancier", alles: "Alle leveranciers", key: vkLevKey, naam: vkLevNaam, sorteer: (a, b) => (a === VK_GEEN_LEV) - (b === VK_GEEN_LEV) || a.localeCompare(b, "nl") },
   { id: "gewicht", label: "Gewicht", alles: "Alle gewichten", key: vkGewKey, naam: vkGewLabel, sorteer: (a, b) => vkGewOrde(a) - vkGewOrde(b) },
   { id: "marge", label: "Marge", alles: "Alle marges", verkoop: true, key: vkMargeKlasse, naam: (k) => VK_MARGE_KLASSE[k], sorteer: vkVolgorde(Object.keys(VK_MARGE_KLASSE)) },
-  { id: "keer", label: "Verkocht", alles: "Alles", verkoop: true, key: (r) => (Number(r.bonnen) < 3 ? "weinig" : Number(r.bonnen) < 10 ? "midden" : "vaak"), naam: (k) => VK_KEER[k], sorteer: vkVolgorde(Object.keys(VK_KEER)) },
+  { id: "keer", label: "Verkocht", alles: "Alles", verkoop: true, key: (r) => (r.nul ? "nul" : Number(r.bonnen) < 3 ? "weinig" : Number(r.bonnen) < 10 ? "midden" : "vaak"), naam: (k) => VK_KEER[k], sorteer: vkVolgorde(Object.keys(VK_KEER)) },
   { id: "web", label: "Webshop", alles: "Alles", kan: () => !!vk.web, key: (r) => (!r.artikel_id ? "" : r.online ? "ja" : "nee"), naam: (k) => (k === "ja" ? "Staat in de webshop" : "Alleen in de winkel"), sorteer: vkVolgorde(["ja", "nee"]) },
   { id: "nieuw", label: "Nieuw", alles: "Alles", verkoop: true, kan: () => !!vk.info, key: (r) => (r.nieuw ? "ja" : ""), naam: () => `Toegevoegd na ${VK_START.toLocaleDateString("nl-NL", { day: "numeric", month: "long" })}`, sorteer: () => 0 },
 ];
 const vkFiltersHier = () => VK_FILTERS.filter((f) => (!f.verkoop || vk.tab !== "traag") && (!f.kan || f.kan()));
-const vkFilterActief = () => vkFiltersHier().some((f) => vk.f[f.id]);
+const vkGekozen = (id) => !!(vk.f[id] && vk.f[id].size);
+const vkFilterActief = () => vkFiltersHier().some((f) => vkGekozen(f.id));
+// Binnen een filter telt elke aangevinkte waarde mee (of), tussen filters moet alles kloppen (en).
+// Onverkochte artikelen doen alleen mee als "0 keer" is aangevinkt.
 // behalve: id van een filter dat niet meetelt (voor de aantallen in zijn eigen keuzelijst).
 function vkFilter(lijst, behalve) {
-  const actief = vkFiltersHier().filter((f) => vk.f[f.id] && f.id !== behalve);
-  return actief.length ? lijst.filter((r) => actief.every((f) => f.key(r) === vk.f[f.id])) : lijst;
+  const actief = vkFiltersHier().filter((f) => vkGekozen(f.id) && f.id !== behalve);
+  const metNul = behalve === "keer" || (vkGekozen("keer") && vk.f.keer.has("nul"));
+  return lijst.filter((r) => (metNul || !r.nul) && actief.every((f) => vk.f[f.id].has(f.key(r))));
 }
 function vkZoekFilter(lijst) {
   const q = arNorm(vk.zoek).split(" ").filter(Boolean);
@@ -3850,21 +3863,26 @@ async function vkLaden() {
   const [van, tot] = vkBereik();
   const p = { p_van: van.toISOString(), p_tot: tot.toISOString(), p_kanaal: vk.kanaal };
   try {
-    const [rijen, ong, dagen, info, web] = await Promise.all([
+    const [rijen, ong, dagen, info, web, stil] = await Promise.all([
       sbAlles(() => sb.rpc("verkoop_overzicht", p).order("omzet_ex", { ascending: false }).order("naam")),
       sbAlles(() => sb.from("v_webshop_ongekoppeld").select("product_tekst, naam, aantal, omzet, laatst").order("omzet", { ascending: false }).order("product_tekst")),
       sbAlles(() => sb.rpc("verkoop_per_dag", p).order("dag")),
       sbAlles(() => sb.from("artikelen").select("id, productgroep, aangemaakt_op").order("id")).catch(() => null),
       vkWebLaden().catch(() => null),
+      vkStilOphalen().catch(() => null),
     ]);
     vk.info = info && new Map(info.map((a) => [a.id, a]));
     vk.web = web;
     if (!info || !web) melding(`${!info ? "Zelf gekozen productgroepen en het filter Nieuw" : "Het filter Webshop"} laden lukte niet; de rest van het scherm werkt gewoon`, true);
+    if (!stil) melding("Producten zonder verkoop laden lukte niet; “0 keer” ontbreekt bij het filter Verkocht", true);
     vk.rijen = vkAanvullen(rijen);
+    vk.stil = stil && vkAanvullen(stil);
+    const verkocht = new Set(rijen.map((r) => r.artikel_id));
+    vk.nul = (vk.stil || []).filter((r) => !verkocht.has(r.artikel_id))
+      .map((r) => ({ ...r, nul: true, los: r.soort === "los", omzet_ex: 0, omzet_web: 0, inkoop: null, omzet_ex_met_inkoop: null, laatst: r.laatst_ooit }));
     vk.ongekoppeld = ong;
     vk.dagen = dagen;
     vk.geladen = true;
-    if (vk.tab === "traag") await vkStilLaden(false);
   } catch (e) {
     melding("Verkoop laden lukte niet: " + (e.message || e), true);
   }
@@ -3882,17 +3900,21 @@ async function vkWebLaden() {
   return new Set(koppelingen.filter((k) => online.has(k.woo_id)).map((k) => k.artikel_id));
 }
 
-async function vkStilLaden(tekenen = true) {
+// Alle actieve kassa-artikelen, ook zonder verkoop in de periode.
+async function vkStilOphalen() {
   const [van, tot] = vkBereik();
-  try {
-    const [stil, regels] = await Promise.all([
-      sbAlles(() => sb.rpc("verkoop_stilstaand", { p_van: van.toISOString(), p_tot: tot.toISOString(), p_kanaal: vk.kanaal }).order("naam").order("artikel_id")),
-      sbAlles(() => sb.from("mengsel_regels").select("artikel_id").not("artikel_id", "is", null).order("id")),
-    ]);
-    vk.ingredient = new Set(regels.map((x) => x.artikel_id));
-    vk.stil = vkAanvullen(stil);
-  } catch (e) { melding("Producten die niet lopen laden lukte niet: " + (e.message || e), true); vk.stil = []; }
-  if (tekenen) vkTekenen();
+  const [stil, regels] = await Promise.all([
+    sbAlles(() => sb.rpc("verkoop_stilstaand", { p_van: van.toISOString(), p_tot: tot.toISOString(), p_kanaal: vk.kanaal }).order("naam").order("artikel_id")),
+    sbAlles(() => sb.from("mengsel_regels").select("artikel_id").not("artikel_id", "is", null).order("id")),
+  ]);
+  vk.ingredient = new Set(regels.map((x) => x.artikel_id));
+  return stil;
+}
+// Nog een poging voor "Loopt niet", als het laden met de rest mislukte.
+async function vkStilLaden() {
+  try { vk.stil = vkAanvullen(await vkStilOphalen()); }
+  catch (e) { melding("Producten die niet lopen laden lukte niet: " + (e.message || e), true); vk.stil = []; }
+  vkTekenen();
 }
 
 const vkMarge = (r) => (r.inkoop == null ? null : Number(r.omzet_ex_met_inkoop) - Number(r.inkoop));
@@ -3931,15 +3953,23 @@ function vkKop(key, label, n = true) {
   return `<th class="${n ? "n" : ""}${actief ? " actief" : ""}" data-vks="${key}" title="Sorteren">${label}${actief ? (vk.sort.dir < 0 ? " ↓" : " ↑") : ""}</th>`;
 }
 
-// Keuzelijsten voor alle filters. Het aantal erachter houdt rekening met de andere gekozen filters.
+// Keuzelijsten met vinkjes voor alle filters. Het aantal erachter houdt rekening met de andere filters.
 function vkFilterBalk() {
-  const bron = vk.tab === "traag" && vk.stil ? vk.stil : vk.rijen;
+  const bron = vk.tab === "traag" && vk.stil ? vk.stil : [...vk.rijen, ...vk.nul];
   const keuzelijst = (f) => {
-    const gekozen = vk.f[f.id] || "";
-    const tel = new Map(gekozen ? [[gekozen, 0]] : []);
-    for (const r of vkFilter(bron, f.id)) { const k = f.key(r); if (k) tel.set(k, (tel.get(k) || 0) + 1); }
-    const opties = [...tel].sort((a, b) => f.sorteer(a[0], b[0])).map(([k, n]) => `<option value="${esc(k)}" ${k === gekozen ? "selected" : ""}>${esc(f.naam(k))} (${n})</option>`).join("");
-    return `<label>${f.label} <select data-vkf="${f.id}"><option value="">${f.alles}</option>${opties}</select></label>`;
+    const gekozen = vk.f[f.id] || new Set();
+    const tekst = !gekozen.size ? f.alles : gekozen.size === 1 ? f.naam([...gekozen][0]) : `${gekozen.size} gekozen`;
+    const open = vk.open === f.id;
+    let lijst = "";
+    if (open) {
+      const tel = new Map([...gekozen].map((k) => [k, 0]));
+      for (const r of vkFilter(bron, f.id)) { const k = f.key(r); if (k) tel.set(k, (tel.get(k) || 0) + 1); }
+      lijst = `<div class="vk-keuze-lijst" role="group" aria-label="${f.label}">
+        ${[...tel].sort((a, b) => f.sorteer(a[0], b[0])).map(([k, n]) => `<label><input type="checkbox" data-vkf="${f.id}" value="${esc(k)}" ${gekozen.has(k) ? "checked" : ""}> ${esc(f.naam(k))} <span>${n}</span></label>`).join("") || `<p class="ik-uitleg" style="margin:6px 8px">Geen keuzes</p>`}
+        ${gekozen.size ? `<button type="button" class="btn stil ar-klein" data-vk="keuze-weg" data-id="${f.id}">Vinkjes weghalen</button>` : ""}
+      </div>`;
+    }
+    return `<div class="vk-keuze"><button type="button" class="vk-keuze-knop${gekozen.size ? " actief" : ""}" data-vk="keuze" data-id="${f.id}" aria-expanded="${open}"><b>${f.label}</b> ${esc(tekst)}</button>${lijst}</div>`;
   };
   return `
     <div class="vk-balk vk-filters">
@@ -4017,7 +4047,7 @@ function vkTekenen() {
   if (tot <= VK_START) { el.innerHTML = balk + `<div class="leeg"><strong>Geen cijfers voor deze periode</strong>De kassa draait volledig sinds ${arDatum(VK_START)}; eerdere cijfers zijn onvolledig en worden niet getoond.</div>`; return; }
   if (!vk.geladen || vk.bezig) { el.innerHTML = balk + `<div class="ik-bezig">Verkopen laden…</div>`; return; }
 
-  const gefilterd = vkFilter(vk.rijen);
+  const gefilterd = vkFilter([...vk.rijen, ...vk.nul]);
   const t = vkTotaal(gefilterd);
   const filterTxt = vkFilterActief() ? `<span class="vk-filtertag">gefilterd</span>` : "";
   const kaarten = `
@@ -4025,7 +4055,7 @@ function vkTekenen() {
       <div class="vk-kpi"><b>${ikEuro(t.omzet)}</b><span>Omzet incl. btw ${filterTxt}${vk.kanaal === "alles" ? ` · waarvan webshop ${ikEuro(t.omzet_web)}` : ""}${vk.kanaal !== "winkel" ? " (zonder verzendkosten)" : ""}</span></div>
       <div class="vk-kpi"><b>${ikEuro(t.omzet_ex)}</b><span>Omzet ex btw${vkFilterActief() && vk.rijen.length ? ` · ${vkPct(t.omzet_ex / (vkTotaal(vk.rijen).omzet_ex || 1))} van het totaal` : ""}</span></div>
       <div class="vk-kpi"><b>${t.marge == null ? "–" : ikEuro(t.marge)}</b><span>Marge${t.margePct == null ? "" : " · " + vkPct(t.margePct)} — bekend voor ${vkPct(t.dekking)} van de omzet</span></div>
-      <div class="vk-kpi"><b>${t.producten}</b><span>Verschillende producten verkocht · ${Math.round(t.stuks).toLocaleString("nl-NL")} stuks</span></div>
+      <div class="vk-kpi"><b>${gefilterd.filter((r) => !r.nul).length}</b><span>Verschillende producten verkocht · ${Math.round(t.stuks).toLocaleString("nl-NL")} stuks</span></div>
     </div>`;
   const tabs = `
     <nav class="tabs sm-tabs" style="padding-top:0">
@@ -4034,8 +4064,8 @@ function vkTekenen() {
   let inhoud;
   if (vk.tab === "koppelen") inhoud = vkKoppelHtml();
   else if (vk.tab === "traag") inhoud = vkTraagHtml();
-  else if (!vk.rijen.length) inhoud = `<div class="leeg"><strong>Geen verkopen in deze periode</strong>Kies een andere periode.</div>`;
-  else if (!gefilterd.length) inhoud = `<div class="leeg"><strong>Niets verkocht met deze filters</strong>Kies een ander filter of klik op Filters wissen.</div>`;
+  else if (!vk.rijen.length && !gefilterd.length) inhoud = `<div class="leeg"><strong>Geen verkopen in deze periode</strong>Kies een andere periode.</div>`;
+  else if (!gefilterd.length) inhoud = `<div class="leeg"><strong>Geen producten met deze filters</strong>Kies een ander filter of klik op Filters wissen.</div>`;
   else if (vk.tab === "producten") inhoud = vkProductenHtml(gefilterd);
   else inhoud = vkGroepenHtml(vk.tab, gefilterd, t);
   const filters = vk.tab === "koppelen" ? "" : vkFilterBalk();
@@ -4275,7 +4305,7 @@ $("verkoop").addEventListener("click", async (e) => {
   }
   if (b.dataset.vkgroep != null) {
     const v = b.dataset.veld, k = b.dataset.vkgroep;
-    vk.f[VK_GROEP[v].filter] = k;
+    vk.f[VK_GROEP[v].filter] = new Set([k]);
     vk.zoek = "";
     vk.tab = "producten";
     vk.sort = { key: "omzet_ex", dir: -1 };
@@ -4289,6 +4319,7 @@ $("verkoop").addEventListener("click", async (e) => {
   }
   if (act === "tab") {
     vk.tab = b.dataset.t;
+    vk.open = null;
     vk.zoek = "";
     vk.sort = vk.tab === "traag" ? { key: "laatst_ooit", dir: 1 } : { key: "omzet_ex", dir: -1 };
     if (vk.verouderd && vk.tab !== "koppelen") { vk.verouderd = false; await vkLaden(); } else vkTekenen();
@@ -4302,7 +4333,22 @@ $("verkoop").addEventListener("click", async (e) => {
   if (act === "voorraad") { vk.voorraad = b.dataset.n; vkTekenen(); }
   if (act === "uitzetten") { b.disabled = true; await vkUitzetten(); b.disabled = false; }
   if (act === "koppel") { b.disabled = true; await vkKoppel(b.closest("tr")); b.disabled = false; }
-  if (act === "filter-weg") { vk.f = {}; vkTekenen(); }
+  if (act === "filter-weg") { vk.f = {}; vk.open = null; vkTekenen(); }
+  if (act === "keuze") { vk.open = vk.open === b.dataset.id ? null : b.dataset.id; vkTekenen(); vkKeuzeFocus(b.dataset.id); }
+  if (act === "keuze-weg") { delete vk.f[b.dataset.id]; vkTekenen(); vkKeuzeFocus(b.dataset.id); }
+});
+const vkKeuzeFocus = (id) => { const k = document.querySelector(`#vkInhoud .vk-keuze-knop[data-id="${id}"]`); if (k) k.focus({ preventScroll: true }); };
+// Ernaast klikken of Escape sluit de keuzelijst. In de vangfase, want een klik erbinnen tekent de lijst opnieuw.
+document.addEventListener("click", (e) => {
+  if (!vk.open || e.target.closest(".vk-keuze")) return;
+  vk.open = null;
+  document.querySelectorAll("#vkInhoud .vk-keuze-lijst").forEach((x) => x.remove());
+  document.querySelectorAll('#vkInhoud .vk-keuze-knop[aria-expanded="true"]').forEach((x) => x.setAttribute("aria-expanded", "false"));
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !vk.open) return;
+  const id = vk.open;
+  vk.open = null; vkTekenen(); vkKeuzeFocus(id);
 });
 $("verkoop").addEventListener("change", async (e) => {
   const id = e.target.id;
@@ -4314,7 +4360,16 @@ $("verkoop").addEventListener("change", async (e) => {
   }
   if (id === "vkVan") { vk.van = e.target.value; await vkLaden(); }
   if (id === "vkTot") { vk.tot = e.target.value; await vkLaden(); }
-  if (e.target.dataset.vkf) { vk.f[e.target.dataset.vkf] = e.target.value; vkTekenen(); }
+  if (e.target.dataset.vkf) {
+    const { vkf } = e.target.dataset, waarde = e.target.value;
+    const set = (vk.f[vkf] ||= new Set());
+    e.target.checked ? set.add(waarde) : set.delete(waarde);
+    const plek = e.target.closest(".vk-keuze-lijst").scrollTop;
+    vkTekenen();
+    // Het scherm is opnieuw getekend: zelfde plek in de lijst, en het toetsenbord blijft op het vinkje.
+    const lijst = document.querySelector("#vkInhoud .vk-keuze-lijst");
+    if (lijst) { lijst.scrollTop = plek; const v = [...lijst.querySelectorAll("input")].find((x) => x.value === waarde); if (v) v.focus({ preventScroll: true }); }
+  }
   if (id === "vkNieuwWeg") { vk.nieuwWeg = e.target.checked; vkTekenen(); }
 });
 $("verkoop").addEventListener("input", (e) => {

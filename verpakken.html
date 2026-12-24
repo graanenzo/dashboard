@@ -531,6 +531,8 @@ main.wrap:has(#artikelen:not([hidden])) { max-width: none; }
 .vk-marges th.n { text-align: right; }
 .vk-marges tfoot td { font-weight: 700; }
 .vk-daglink { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+.vk-balk a.btn { text-decoration: none; }
+.vk-artlink { color: inherit; text-underline-offset: 2px; }
 .vk-legenda { display: flex; gap: 14px; margin-bottom: 6px; }
 .vk-legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 .vk-dagen-as { display: flex; justify-content: space-between; margin-top: 4px; }
@@ -1300,7 +1302,7 @@ let huidigeAfdeling = "magazijn";
 try { if (AFDELINGEN[localStorage.getItem("gz-afdeling")]) huidigeAfdeling = localStorage.getItem("gz-afdeling"); } catch (e) {}
 
 function route() {
-  let h = location.hash.replace("#", "");
+  let [h, artikelId] = location.hash.replace("#", "").split("/"); // #winkel-artikelen/<id> opent één artikel
   if (!h && isAdmin) h = "admin";
   let o = ONDERDELEN.find((x) => x.id === h);
   if (!isAdmin && (h === "admin" || (o && o.afdeling === "admin"))) { h = "winkel"; o = undefined; history.replaceState(null, "", "#winkel"); }
@@ -1328,7 +1330,7 @@ function route() {
   $("inkoop").hidden = !(o && o.inkoop);
   if (o && o.inkoop) ikOpenen();
   $("artikelen").hidden = !(o && o.artikelen);
-  if (o && o.artikelen) arOpenen();
+  if (o && o.artikelen) { ar.alleen = artikelId || null; arOpenen(); }
   $("verkoop").hidden = !(o && o.verkoop);
   if (o && o.verkoop) vkOpenen();
   $("webshop").hidden = !(o && o.webshop);
@@ -3690,6 +3692,8 @@ const vk = {
   ongekoppeld: [],   // webshopproducten zonder artikel (v_webshop_ongekoppeld)
   artikelen: null,   // [{ id, naam, soort, plu }] voor het koppelen
   koppelKeuze: {},   // product_tekst -> gekozen optie
+  verouderd: false,  // koppeling of artikel gewijzigd: cijfers opnieuw ophalen
+  scroll: 0,         // plek in de lijst toen een artikel werd geopend
 };
 const VK_KANALEN = [["alles", "Winkel + webshop"], ["winkel", "Winkel (kassa)"], ["web", "Webshop"]];
 const VK_PERIODES = [
@@ -3718,6 +3722,8 @@ function vkGewLabel(k) {
 const vkGewOrde = (k) => (k === "los" ? 1e9 : k === "?" ? 2e9 : parseFloat(k));
 const vkLevKey = (r) => r.leverancier || VK_GEEN_LEV;
 const vkLevNaam = (k) => (k === VK_GEEN_LEV ? "Niet ingevuld" : k);
+// Productnaam als link naar het artikel; regels zonder artikel (losse omschrijving) blijven tekst.
+const vkNaamHtml = (r) => (r.artikel_id ? `<a class="vk-artlink" href="#winkel-artikelen/${r.artikel_id}" title="Aanpassen bij Artikelen">${esc(r.naam || "")}</a>` : esc(r.naam || ""));
 const vkLevHtml = (r) => (r.leverancier ? esc(r.leverancier) : `<span class="ik-uitleg">niet ingevuld</span>`);
 const vkFilterActief = () => !!(vk.f.soort || vk.f.lev || vk.f.gewicht);
 function vkFilter(lijst) {
@@ -3759,7 +3765,9 @@ function vkBereikRuw() {
 }
 
 async function vkOpenen() {
-  if (!vk.geladen) await vkLaden(); else vkTekenen();
+  if (vk.verouderd) await ar.opslaan; // wijziging die nog onderweg is eerst afwachten
+  if (!vk.geladen || vk.verouderd) { vk.verouderd = false; await vkLaden(); } else vkTekenen();
+  if (vk.scroll) { const y = vk.scroll; vk.scroll = 0; setTimeout(() => window.scrollTo(0, y)); } // na het naar boven scrollen in route()
 }
 
 async function vkLaden() {
@@ -4020,9 +4028,9 @@ function vkMargeHtml() {
     <h3>Hier mist de meeste omzet nog een inkoopprijs</h3>
     <div class="ik-tabelwrap"><table class="ik-tabel vk-marges">
       <thead><tr><th>Product</th><th>Leverancier</th><th class="n">Omzet ex btw</th></tr></thead>
-      <tbody>${gaten.slice(0, 10).map((r) => `<tr><td>${esc(r.naam)}</td><td>${vkLevHtml(r)}</td><td class="n">${ikEuro(r.omzet_ex)}</td></tr>`).join("")}</tbody>
+      <tbody>${gaten.slice(0, 10).map((r) => `<tr><td>${vkNaamHtml(r)}</td><td>${vkLevHtml(r)}</td><td class="n">${ikEuro(r.omzet_ex)}</td></tr>`).join("")}</tbody>
     </table></div>
-    <p class="ik-uitleg" style="margin-top:6px">${gaten.length} verkochte producten hebben nog geen inkoopprijs, samen ${ikEuro(gaten.reduce((t, r) => t + Number(r.omzet_ex), 0))} omzet ex btw.</p>`;
+    <p class="ik-uitleg" style="margin-top:6px">${gaten.length} verkochte producten hebben nog geen inkoopprijs, samen ${ikEuro(gaten.reduce((t, r) => t + Number(r.omzet_ex), 0))} omzet ex btw. Klik op een product om de inkoopprijs in te vullen.</p>`;
   return grafiek + tabel + weekdagen + gatenHtml;
 }
 
@@ -4036,7 +4044,7 @@ function vkProductenHtml(gefilterd) {
   return `
     <div class="ik-zoek">
       <input id="vkZoek" placeholder="Zoek product, PLU of leverancier" value="${esc(vk.zoek)}" autocomplete="off">
-      <span class="ik-uitleg">${lijst.length} product${lijst.length === 1 ? "" : "en"} · klik op een kolom om te sorteren (nog eens = omgekeerd, bijv. minst verkocht)</span>
+      <span class="ik-uitleg">${lijst.length} product${lijst.length === 1 ? "" : "en"} · klik op een product om het aan te passen, of op een kolom om te sorteren (nog eens = omgekeerd, bijv. minst verkocht)</span>
     </div>
     <div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
       <thead><tr>
@@ -4048,7 +4056,7 @@ function vkProductenHtml(gefilterd) {
         const ex = Number(r.omzet_ex);
         const g = vkGewKey(r);
         return `<tr>
-          <td>${esc(r.naam || "")}${r.plu != null ? ` <span class="ik-uitleg">${r.plu}</span>` : ""}</td>
+          <td>${vkNaamHtml(r)}${r.plu != null ? ` <span class="ik-uitleg">${r.plu}</span>` : ""}</td>
           <td class="n">${g === "?" ? `<span class="ik-uitleg">–</span>` : vkGewLabel(g)}</td>
           <td>${esc(VK_SOORT[r.soort] || r.soort)}</td>
           <td>${vkLevHtml(r)}</td>
@@ -4143,7 +4151,7 @@ function vkTraagHtml() {
       <span class="ik-uitleg">${lijst.length} van ${vkFilter(vk.stil).length} kassa-artikelen${nooit ? ` · ${nooit} nog nooit verkocht` : ""}</span>
     </div>
     ${dataKort ? `<p class="ik-uitleg vk-let"><b>Let op:</b> de cijfers beginnen op ${arDatum(VK_START)} (start kassa). Over eerder weten we niets, dus kijk vooral naar “laatst verkocht”. Hoe langer de kassa meedraait, hoe betrouwbaarder deze lijst.</p>` : ""}
-    <p class="ik-uitleg" style="margin:0 0 10px">Producten die in de kassa staan maar ${max ? `hooguit ${max}× ` : "niet "}verkocht zijn in deze periode${vk.kanaal === "winkel" ? " (alleen kassa)" : vk.kanaal === "web" ? " (alleen webshop)" : " (winkel + webshop)"}. Uitzetten of opschonen doe je bij <a href="#winkel-artikelen">Winkel → Artikelen</a>.</p>
+    <p class="ik-uitleg" style="margin:0 0 10px">Producten die in de kassa staan maar ${max ? `hooguit ${max}× ` : "niet "}verkocht zijn in deze periode${vk.kanaal === "winkel" ? " (alleen kassa)" : vk.kanaal === "web" ? " (alleen webshop)" : " (winkel + webshop)"}. Klik op een product om het aan te passen of uit te zetten.</p>
     ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
       <thead><tr>
         ${vkKop("naam", "Product", false)}${vkKop("inhoud", "Inhoud")}${vkKop("soort", "Soort", false)}${vkKop("leverancier", "Leverancier", false)}${vkKop("prijs", "Prijs")}${vkKop("aantal", "Verkocht")}${vkKop("omzet", "Omzet")}${vkKop("laatst_ooit", "Laatst verkocht")}${vkKop("voorraad", "Voorraad")}
@@ -4151,7 +4159,7 @@ function vkTraagHtml() {
       <tbody>${lijst.map((r) => {
         const g = vkGewKey(r);
         return `<tr>
-          <td>${esc(r.naam || "")} <span class="ik-uitleg">${r.plu}</span>${isNieuw(r) ? ` <span class="vk-filtertag">nieuw</span>` : ""}</td>
+          <td>${vkNaamHtml(r)} <span class="ik-uitleg">${r.plu}</span>${isNieuw(r) ? ` <span class="vk-filtertag">nieuw</span>` : ""}</td>
           <td class="n">${g === "?" ? `<span class="ik-uitleg">–</span>` : vkGewLabel(g)}</td>
           <td>${esc(VK_SOORT[r.soort] || r.soort)}</td>
           <td>${vkLevHtml(r)}</td>
@@ -4239,6 +4247,7 @@ async function vkKoppel(tr) {
 
 $("verkoop").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-vk], [data-vks], [data-vkgroep]");
+  if (e.target.closest(".vk-artlink")) vk.scroll = window.scrollY;
   if (!b || e.target.closest("a")) return;
   if (b.dataset.vks) {
     const k = b.dataset.vks;
@@ -4959,6 +4968,8 @@ const ar = {
   filter: "alle",
   soort: "",
   inactief: false,
+  alleen: null, // id van het ene artikel dat vanuit Verkoop is geopend
+  opslaan: null, // laatste opslagactie, zodat Verkoop erop kan wachten
   gekozen: new Set(),
   nieuw: false,
   sinds: null, // eerste verkoop in de database: tot wanneer de cijfers terug gaan
@@ -4985,6 +4996,8 @@ const AR_SOORT_FILTER = { verpakking: "Eigen verpakking", handelsartikel: "Ingek
 
 async function arOpenen() {
   if (!ar.geladen) { $("arInhoud").innerHTML = `<div class="ik-bezig">Artikelen laden…</div>`; await arLaden(); }
+  // Pas aangemaakt (bijv. aan de kassa) en dus nog niet in de geladen lijst.
+  else if (ar.alleen && !ar.lijst.some((a) => a.id === ar.alleen)) await arLaden();
   arTekenen();
 }
 
@@ -5087,6 +5100,7 @@ function arDubbelen() {
 }
 
 function arGefilterd() {
+  if (ar.alleen) return ar.lijst.filter((a) => a.id === ar.alleen);
   let l = ar.lijst.filter((a) => ar.inactief ? !a.actief : a.actief);
   if (ar.soort === "los") l = l.filter(arLos);
   else if (ar.soort === "grondstof") l = l.filter((a) => a.soort === "grondstof" && !arLos(a));
@@ -5128,7 +5142,11 @@ function arTekenen() {
         ? `Verkoopgegevens vanaf ${arDatum(ar.sinds)} (${dagenData} dagen).${dagenData < Number(ar.filter.slice(4)) ? " <b>Nog te kort om op te schonen:</b> wacht tot er genoeg dagen zijn, anders lijkt alles onverkocht." : ""}`
         : "<b>Nog geen verkopen in de database.</b> Zodra de nieuwe kassaversie draait, komen de verkopen binnen."}</p>` : "";
   const aantalGekozen = [...ar.gekozen].filter((id) => lijst.some((a) => a.id === id)).length;
-  el.innerHTML = `
+  el.innerHTML = `${ar.alleen ? `
+    <div class="vk-balk">
+      ${isAdmin ? `<a class="btn stil" href="#winkel-verkoop">← Terug naar Verkoop</a>` : ""}
+      <a class="btn stil" href="#winkel-artikelen">Alle artikelen tonen</a>
+    </div>` : `
     <div class="ik-zoek">
       <input id="arZoek" placeholder="Zoek op naam, PLU, barcode of artikelnummer" value="${esc(ar.zoek)}" autocomplete="off">
       <select id="arSoort" class="ar-select">
@@ -5149,12 +5167,13 @@ function arTekenen() {
     </nav>
     ${filterUitleg}
     ${ar.nieuw ? arNieuwHtml() : ""}
-    ${ar.filter === "stickers" ? arStickersHtml() : `
+    ${ar.filter === "stickers" ? arStickersHtml() : ""}`}
+    ${!ar.alleen && ar.filter === "stickers" ? "" : `${ar.alleen ? "" : `
     <div class="ik-voet" style="position:static;border:0;padding:4px 0 10px">
       <span class="ik-uitleg">${lijst.length} artikel${lijst.length === 1 ? "" : "en"}</span>
       <span class="ruimte"></span>
       ${aantalGekozen ? `<button type="button" class="btn ${ar.inactief ? "ok" : "stil"}" data-ar="bulk">${ar.inactief ? "Weer aanzetten" : "Uitzetten"} (${aantalGekozen})</button>` : ""}
-    </div>
+    </div>`}
     <div class="ik-tabelwrap"><table class="ik-tabel ar-tabel">
       <thead><tr>
         <th><input type="checkbox" data-ar="alles" aria-label="Alles kiezen"></th>
@@ -5320,7 +5339,9 @@ async function arBewaar(id, veld, waarde) {
     wijzig.inkoop_datum = vkIso(d);
     wijzig.inkoop_bron = "met de hand" + (nr ? ` (art.nr ${nr})` : "");
   }
-  const { error } = await sb.from("artikelen").update(wijzig).eq("id", id);
+  vk.verouderd = true;
+  ar.opslaan = sb.from("artikelen").update(wijzig).eq("id", id).then((x) => x);
+  const { error } = await ar.opslaan;
   if (error) {
     melding(/artnr_uniek/.test(error.message) ? "Een ander artikel van deze leverancier heeft dit nummer al" : /ean_uniek|duplicate/.test(error.message) ? "Deze barcode hoort al bij een ander artikel" : "Opslaan lukte niet: " + error.message, true);
     arTekenen();
@@ -5391,7 +5412,9 @@ async function arActief(ids, actief) {
     ids = ids.filter((id) => !botst.has(id));
     if (!ids.length) { melding(botsingTekst(botst), true, 12000); return; }
   }
-  const { error } = await sb.from("artikelen").update({ actief }).in("id", ids);
+  vk.verouderd = true;
+  ar.opslaan = sb.from("artikelen").update({ actief }).in("id", ids).then((x) => x);
+  const { error } = await ar.opslaan;
   if (error) { melding("Lukte niet: " + error.message, true); return; }
   for (const a of ar.lijst) if (ids.includes(a.id)) a.actief = actief;
   ids.forEach((id) => ar.gekozen.delete(id));

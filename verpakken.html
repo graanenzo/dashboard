@@ -3364,8 +3364,42 @@ async function ikNieuwOdinArtikel() {
   ikArtikelenTekenen();
 }
 
+// Een barcode en een Odin-nummer mogen maar bij één actief artikel horen. Zoekt per artikel dat
+// aangezet wordt welk actief artikel (of ander gekozen artikel) die al heeft: Map id -> uitleg.
+async function aanzetBotsingen(ids) {
+  const velden = "id, naam, plu, ean, leverancier_id, leverancier_artnr";
+  const actief = await sbAlles(() => sb.from("artikelen").select(velden).eq("actief", true).order("id"));
+  const kies = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await sb.from("artikelen").select(velden).in("id", ids.slice(i, i + 200));
+    if (error) throw error;
+    kies.push(...data);
+  }
+  const perEan = new Map(), perNr = new Map(), botst = new Map();
+  const nr = (a) => a.leverancier_id && a.leverancier_artnr ? `${a.leverancier_id}|${a.leverancier_artnr}` : null;
+  const zet = (a) => { if (a.ean) perEan.set(a.ean, a); if (nr(a)) perNr.set(nr(a), a); };
+  actief.forEach(zet);
+  for (const a of kies) {
+    const opEan = a.ean && perEan.get(a.ean), opNr = nr(a) && perNr.get(nr(a));
+    const b = opEan && opEan.id !== a.id ? opEan : opNr && opNr.id !== a.id ? opNr : null;
+    if (b) botst.set(a.id, `“${a.naam}” kan niet aan: ${b === opEan ? "de barcode" : "het leveranciersnummer"} hoort al bij “${b.naam}” (PLU ${b.plu ?? "-"})`);
+    else zet(a);
+  }
+  return botst;
+}
+const botsingTekst = (botst) => {
+  const t = [...botst.values()];
+  return t.slice(0, 3).join(". ") + (t.length > 3 ? `. En nog ${t.length - 3}.` : ".");
+};
+
 // Actief aan/uit. Gedeactiveerd = niet meer in de kassa en niet bij Tellen; terugzetten kan via filter Gedeactiveerd.
 async function ikActiefZetten(ids, actief) {
+  if (actief) {
+    try {
+      const botst = await aanzetBotsingen(ids);
+      if (botst.size) { melding(botsingTekst(botst), true, 12000); return false; }
+    } catch (e) { melding("Aanzetten lukte niet: " + (e.message || e), true); return false; }
+  }
   for (let i = 0; i < ids.length; i += 200) {
     const { error } = await sb.from("artikelen").update({ actief }).in("id", ids.slice(i, i + 200));
     if (error) { melding("Opslaan lukte niet: " + error.message, true); return false; }
@@ -5349,11 +5383,21 @@ async function arVeld(el) {
 
 async function arActief(ids, actief) {
   if (!ids.length) return;
+  let botst = new Map();
+  if (actief) {
+    // Artikelen die botsen overslaan, zodat de rest wel aan kan.
+    try { botst = await aanzetBotsingen(ids); }
+    catch (e) { melding("Lukte niet: " + (e.message || e), true); return; }
+    ids = ids.filter((id) => !botst.has(id));
+    if (!ids.length) { melding(botsingTekst(botst), true, 12000); return; }
+  }
   const { error } = await sb.from("artikelen").update({ actief }).in("id", ids);
   if (error) { melding("Lukte niet: " + error.message, true); return; }
   for (const a of ar.lijst) if (ids.includes(a.id)) a.actief = actief;
   ids.forEach((id) => ar.gekozen.delete(id));
-  melding(`${ids.length} artikel${ids.length === 1 ? "" : "en"} ${actief ? "aangezet" : "uitgezet"}${actief ? "" : "; ze verdwijnen binnen 10 minuten uit de kassa"}`);
+  const klaar = `${ids.length} artikel${ids.length === 1 ? "" : "en"} ${actief ? "aangezet" : "uitgezet"}${actief ? "" : "; ze verdwijnen binnen 10 minuten uit de kassa"}`;
+  if (botst.size) melding(`${klaar}. ${botsingTekst(botst)}`, true, 12000);
+  else melding(klaar);
   arTekenen();
 }
 

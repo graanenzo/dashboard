@@ -3683,6 +3683,9 @@ const vk = {
   f: { soort: "", lev: "", gewicht: "" }, // filters voor alle tabbladen ("" = alles)
   traag: "0",        // Loopt niet: max. aantal verkocht in de periode
   nieuwWeg: true,    // Loopt niet: artikelen die pas in de periode zijn aangemaakt overslaan
+  voorraad: "",      // Loopt niet: "" = alles | geen = 0, minder of niet bijgehouden | wel
+  gekozen: new Set(), // Loopt niet: aangevinkt om uit te zetten (artikel_id)
+  ingredient: new Set(), // artikelen die in een recept uit het mengboek zitten
   rijen: [],
   dagen: [],         // omzet per dag (verkoop_per_dag)
   marges: null,      // marge per dag (marge_per_dag); null = laden mislukt
@@ -3799,7 +3802,12 @@ async function vkLaden() {
 async function vkStilLaden(tekenen = true) {
   const [van, tot] = vkBereik();
   try {
-    vk.stil = await sbAlles(() => sb.rpc("verkoop_stilstaand", { p_van: van.toISOString(), p_tot: tot.toISOString(), p_kanaal: vk.kanaal }).order("naam").order("artikel_id"));
+    const [stil, regels] = await Promise.all([
+      sbAlles(() => sb.rpc("verkoop_stilstaand", { p_van: van.toISOString(), p_tot: tot.toISOString(), p_kanaal: vk.kanaal }).order("naam").order("artikel_id")),
+      sbAlles(() => sb.from("mengsel_regels").select("artikel_id").not("artikel_id", "is", null).order("id")),
+    ]);
+    vk.ingredient = new Set(regels.map((x) => x.artikel_id));
+    vk.stil = stil;
   } catch (e) { melding("Producten die niet lopen laden lukte niet: " + (e.message || e), true); vk.stil = []; }
   if (tekenen) vkTekenen();
 }
@@ -4122,8 +4130,7 @@ function vkGroepenHtml(veld, gefilterd, t) {
 }
 
 // Loopt niet: actieve kassa-artikelen die in de periode niet of nauwelijks verkocht zijn.
-function vkTraagHtml() {
-  if (!vk.stil) { vkStilLaden(); return `<div class="ik-bezig">Artikelen laden…</div>`; }
+function vkTraagLijst() {
   const [van] = vkBereik();
   const max = Number(vk.traag);
   // Nieuw = aangemaakt binnen de periode én na de eerste kassadag (de grote import van artikelen telt niet als nieuw).
@@ -4132,6 +4139,12 @@ function vkTraagHtml() {
   const kandidaten = vkFilter(vk.stil).filter((r) => Number(r.aantal) <= max);
   const nieuw = kandidaten.filter(isNieuw).length;
   let lijst = vkZoekFilter(vk.nieuwWeg ? kandidaten.filter((r) => !isNieuw(r)) : kandidaten);
+  if (vk.voorraad) lijst = lijst.filter((r) => (Number(r.voorraad) > 0) === (vk.voorraad === "wel"));
+  return { lijst, nieuw, isNieuw, max };
+}
+function vkTraagHtml() {
+  if (!vk.stil) { vkStilLaden(); return `<div class="ik-bezig">Artikelen laden…</div>`; }
+  let { lijst, nieuw, isNieuw, max } = vkTraagLijst();
   const waarde = (r, k) => k === "naam" ? String(r.naam || "") : k === "leverancier" ? (r.leverancier || null) : k === "soort" ? VK_SOORT[r.soort] || r.soort
     : k === "inhoud" ? (vkGewKey(r) === "?" ? null : vkGewOrde(vkGewKey(r)))
     : k === "laatst_ooit" ? (r.laatst_ooit ? new Date(r.laatst_ooit).getTime() : 0) // nog nooit verkocht = oudste
@@ -4139,10 +4152,14 @@ function vkTraagHtml() {
   lijst = vkSorteer(lijst, waarde);
   const dataKort = vkVoorStart() || (new Date() - VK_START) < 30 * 86400000;
   const nooit = lijst.filter((r) => !r.laatst_ooit).length;
+  const gekozen = lijst.filter((r) => vk.gekozen.has(r.artikel_id)).length;
   return `
     <div class="vk-balk">
       <nav class="tabs sm-tabs" style="padding:0">
         ${[["0", "Niet verkocht"], ["2", "≤ 2 verkocht"], ["5", "≤ 5 verkocht"]].map(([v, l]) => `<button type="button" data-vk="traag" data-n="${v}" aria-pressed="${vk.traag === v}">${l}</button>`).join("")}
+      </nav>
+      <nav class="tabs sm-tabs" style="padding:0" aria-label="Voorraad">
+        ${[["", "Alle voorraad"], ["geen", "Geen voorraad bekend"], ["wel", "Op voorraad"]].map(([v, l]) => `<button type="button" data-vk="voorraad" data-n="${v}" aria-pressed="${vk.voorraad === v}">${l}</button>`).join("")}
       </nav>
       <label class="ar-check"><input type="checkbox" id="vkNieuwWeg" ${vk.nieuwWeg ? "checked" : ""}> Nieuwe artikelen verbergen${nieuw ? ` (${nieuw})` : ""}</label>
     </div>
@@ -4151,15 +4168,19 @@ function vkTraagHtml() {
       <span class="ik-uitleg">${lijst.length} van ${vkFilter(vk.stil).length} kassa-artikelen${nooit ? ` · ${nooit} nog nooit verkocht` : ""}</span>
     </div>
     ${dataKort ? `<p class="ik-uitleg vk-let"><b>Let op:</b> de cijfers beginnen op ${arDatum(VK_START)} (start kassa). Over eerder weten we niets, dus kijk vooral naar “laatst verkocht”. Hoe langer de kassa meedraait, hoe betrouwbaarder deze lijst.</p>` : ""}
-    <p class="ik-uitleg" style="margin:0 0 10px">Producten die in de kassa staan maar ${max ? `hooguit ${max}× ` : "niet "}verkocht zijn in deze periode${vk.kanaal === "winkel" ? " (alleen kassa)" : vk.kanaal === "web" ? " (alleen webshop)" : " (winkel + webshop)"}. Klik op een product om het aan te passen of uit te zetten.</p>
+    <p class="ik-uitleg" style="margin:0 0 10px">Producten die in de kassa staan maar ${max ? `hooguit ${max}× ` : "niet "}verkocht zijn in deze periode${vk.kanaal === "winkel" ? " (alleen kassa)" : vk.kanaal === "web" ? " (alleen webshop)" : " (winkel + webshop)"}. Klik op een product om het aan te passen, of vink producten aan en zet ze samen uit.</p>
+    ${vk.voorraad === "geen" ? `<p class="ik-uitleg vk-let"><b>Kijk eerst in het schap:</b> voorraad wordt alleen bijgehouden voor Odin en grondstoffen. Hier staan dus ook producten die nooit geteld zijn.</p>` : ""}
+    ${gekozen ? `<div class="vk-balk"><button type="button" class="btn stil" data-vk="uitzetten">Uitzetten (${gekozen})</button></div>` : ""}
     ${lijst.length ? `<div class="ik-tabelwrap"><table class="ik-tabel vk-tabel">
       <thead><tr>
+        <th><input type="checkbox" id="vkAlles" ${gekozen ? "checked" : ""} aria-label="Alles kiezen, behalve ingrediënten van het mengboek"></th>
         ${vkKop("naam", "Product", false)}${vkKop("inhoud", "Inhoud")}${vkKop("soort", "Soort", false)}${vkKop("leverancier", "Leverancier", false)}${vkKop("prijs", "Prijs")}${vkKop("aantal", "Verkocht")}${vkKop("omzet", "Omzet")}${vkKop("laatst_ooit", "Laatst verkocht")}${vkKop("voorraad", "Voorraad")}
       </tr></thead>
       <tbody>${lijst.map((r) => {
         const g = vkGewKey(r);
         return `<tr>
-          <td>${vkNaamHtml(r)} <span class="ik-uitleg">${r.plu}</span>${isNieuw(r) ? ` <span class="vk-filtertag">nieuw</span>` : ""}</td>
+          <td><input type="checkbox" data-vkkies="${r.artikel_id}" ${vk.gekozen.has(r.artikel_id) ? "checked" : ""} aria-label="${esc(r.naam || "")} kiezen"></td>
+          <td>${vkNaamHtml(r)} <span class="ik-uitleg">${r.plu}</span>${vk.ingredient.has(r.artikel_id) ? ` <span class="vk-filtertag" title="Zit in een recept uit het mengboek">ingrediënt</span>` : ""}${isNieuw(r) ? ` <span class="vk-filtertag">nieuw</span>` : ""}</td>
           <td class="n">${g === "?" ? `<span class="ik-uitleg">–</span>` : vkGewLabel(g)}</td>
           <td>${esc(VK_SOORT[r.soort] || r.soort)}</td>
           <td>${vkLevHtml(r)}</td>
@@ -4170,7 +4191,7 @@ function vkTraagHtml() {
           <td class="n">${r.voorraad == null ? `<span class="ik-uitleg">–</span>` : Number(r.voorraad).toLocaleString("nl-NL", { maximumFractionDigits: 1 })}</td>
         </tr>`;
       }).join("")}</tbody>
-    </table></div>` : `<div class="leeg"><strong>Niets gevonden</strong>Alle producten met deze filters zijn ${max ? `vaker dan ${max}×` : ""} verkocht.</div>`}`;
+    </table></div>` : `<div class="leeg"><strong>Niets gevonden</strong>${vk.voorraad ? "Geen producten met deze voorraad en filters." : `Alle producten met deze filters zijn ${max ? `vaker dan ${max}×` : ""} verkocht.`}</div>`}`;
 }
 
 // ---- Webshop koppelen: webshopproduct (tekst uit WooCommerce) -> artikel.
@@ -4245,6 +4266,14 @@ async function vkKoppel(tr) {
   vkTekenen();
 }
 
+async function vkUitzetten() {
+  const rijen = vkTraagLijst().lijst.filter((r) => vk.gekozen.has(r.artikel_id));
+  const recept = rijen.filter((r) => vk.ingredient.has(r.artikel_id)).map((r) => r.naam);
+  if (!confirm(`${rijen.length} artikel${rijen.length === 1 ? "" : "en"} uitzetten? Ze verdwijnen uit de kassa; de historie blijft bewaard en je kunt ze bij Artikelen weer aanzetten.${recept.length ? `\n\nLet op, dit zijn ingrediënten uit het mengboek: ${recept.join(", ")}.` : ""}`)) return;
+  await arActief(rijen.map((r) => r.artikel_id), false);
+  await vkOpenen();
+}
+
 $("verkoop").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-vk], [data-vks], [data-vkgroep]");
   if (e.target.closest(".vk-artlink")) vk.scroll = window.scrollY;
@@ -4287,11 +4316,19 @@ $("verkoop").addEventListener("click", async (e) => {
     await vkLaden();
   }
   if (act === "traag") { vk.traag = b.dataset.n; vkTekenen(); }
+  if (act === "voorraad") { vk.voorraad = b.dataset.n; vkTekenen(); }
+  if (act === "uitzetten") { b.disabled = true; await vkUitzetten(); b.disabled = false; }
   if (act === "koppel") { b.disabled = true; await vkKoppel(b.closest("tr")); b.disabled = false; }
   if (act === "filter-weg") { vk.f = { soort: "", lev: "", gewicht: "" }; vkTekenen(); }
 });
 $("verkoop").addEventListener("change", async (e) => {
   const id = e.target.id;
+  if (e.target.dataset.vkkies) { e.target.checked ? vk.gekozen.add(e.target.dataset.vkkies) : vk.gekozen.delete(e.target.dataset.vkkies); vkTekenen(); }
+  if (id === "vkAlles") {
+    vk.gekozen.clear();
+    if (e.target.checked) for (const r of vkTraagLijst().lijst) if (!vk.ingredient.has(r.artikel_id)) vk.gekozen.add(r.artikel_id);
+    vkTekenen();
+  }
   if (id === "vkVan") { vk.van = e.target.value; await vkLaden(); }
   if (id === "vkTot") { vk.tot = e.target.value; await vkLaden(); }
   if (id === "vkFSoort") { vk.f.soort = e.target.value; vkTekenen(); }
@@ -5417,7 +5454,7 @@ async function arActief(ids, actief) {
   const { error } = await ar.opslaan;
   if (error) { melding("Lukte niet: " + error.message, true); return; }
   for (const a of ar.lijst) if (ids.includes(a.id)) a.actief = actief;
-  ids.forEach((id) => ar.gekozen.delete(id));
+  ids.forEach((id) => { ar.gekozen.delete(id); vk.gekozen.delete(id); });
   const klaar = `${ids.length} artikel${ids.length === 1 ? "" : "en"} ${actief ? "aangezet" : "uitgezet"}${actief ? "" : "; ze verdwijnen binnen 10 minuten uit de kassa"}`;
   if (botst.size) melding(`${klaar}. ${botsingTekst(botst)}`, true, 12000);
   else melding(klaar);

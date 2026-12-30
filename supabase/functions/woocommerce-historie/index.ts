@@ -44,7 +44,7 @@ Deno.serve(async (req) => {
     // Stopt na ruim anderhalve minuut, zodat de functie niet wordt afgebroken.
     while (pagina <= paginas && Date.now() - start < 90000) {
       const url = new URL(`${WINKEL}/wp-json/wc/v3/orders`);
-      url.searchParams.set("status", "any"); // de winkel gebruikt ook eigen statussen (verzonden); filteren gebeurt bij het tellen
+      url.searchParams.set("status", "any"); // ook "wacht op betaling": filteren op betaald gebeurt bij het tellen
       url.searchParams.set("orderby", "date");
       url.searchParams.set("order", "asc");
       url.searchParams.set("per_page", "100");

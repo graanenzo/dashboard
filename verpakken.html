@@ -718,7 +718,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2026-12-30 10:00";
+const VERSIE = "2026-12-30 11:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3825,8 +3825,10 @@ function vkZoekFilter(lijst) {
 
 // Vanaf deze dag draait de kassa volledig; eerdere kassadata is test/onvolledig en telt niet mee.
 const VK_START = new Date(2026, 11, 7);
-// De webshopbestellingen staan vanaf deze dag in de database en tellen wel allemaal mee.
-const VK_WEB_START = new Date(2026, 9, 28);
+// Webshopbestellingen tellen allemaal mee: oude uit webshop_historie, nieuwe uit bestellingen.
+const VK_WEB_START = new Date(2018, 7, 17);
+// Admin, Webshop werkt met de bestellingen zelf; die staan er pas sinds deze dag.
+const VK_DASHBOARD_START = new Date(2026, 9, 28);
 const vkBegin = (kanaal) => (kanaal === "winkel" ? VK_START : VK_WEB_START);
 function vkBereik(kanaal = vk.kanaal) {
   const [v, t] = vkBereikRuw(), begin = vkBegin(kanaal);
@@ -3849,7 +3851,7 @@ function vkBereikRuw() {
     case "7d": return [terug(7), morgen];
     case "maand": return [new Date(dag.getFullYear(), dag.getMonth(), 1), morgen];
     case "vorigemaand": return [new Date(dag.getFullYear(), dag.getMonth() - 1, 1), new Date(dag.getFullYear(), dag.getMonth(), 1)];
-    case "alles": return [new Date(2020, 0, 1), morgen];
+    case "alles": return [new Date(2018, 0, 1), morgen];
     case "eigen": {
       const v = vk.van ? new Date(vk.van + "T00:00") : terug(30);
       const t = vk.tot ? new Date(vk.tot + "T00:00") : dag;
@@ -3867,6 +3869,7 @@ async function vkOpenen() {
 }
 
 async function vkLaden() {
+  const nr = (vk.nr = (vk.nr || 0) + 1); // alleen de laatst gekozen periode/kanaal telt, ook als een oudere later binnenkomt
   vk.bezig = true;
   vk.stil = null;
   vkTekenen();
@@ -3882,6 +3885,7 @@ async function vkLaden() {
       vkStilOphalen().catch(() => null),
       vk.kanaal === "winkel" ? [] : sbAlles(() => sb.rpc("verkoop_per_dag", { ...p, p_kanaal: "web" }).order("dag")),
     ]);
+    if (nr !== vk.nr) return;
     vk.webDagen = webDagen;
     vk.info = info && new Map(info.map((a) => [a.id, a]));
     vk.web = web;
@@ -3896,6 +3900,7 @@ async function vkLaden() {
     vk.dagen = dagen;
     vk.geladen = true;
   } catch (e) {
+    if (nr !== vk.nr) return;
     melding("Verkoop laden lukte niet: " + (e.message || e), true);
   }
   vk.bezig = false;
@@ -3994,10 +3999,21 @@ function vkFilterBalk() {
 // Gemiddelden alleen over dagen waarop de winkel verkocht heeft, anders trekken
 // gesloten dagen (zo/ma, alleen webshop) en de dagen voor de kassa het omlaag.
 const vkKortEuro = (v) => "€ " + Math.round(v).toLocaleString("nl-NL");
+// Langer dan ongeveer drie maanden: één staaf per maand (bij Alles gaat de webshop jaren terug).
+function vkPerMaand(d) {
+  const m = new Map();
+  for (const x of d) {
+    const k = x.dag.slice(0, 7), t = m.get(k) || { dag: k + "-01", web: 0, winkel: 0, totaal: 0, bonnen: 0 };
+    t.web += x.web; t.winkel += x.winkel; t.totaal += x.totaal; t.bonnen += x.bonnen;
+    m.set(k, t);
+  }
+  return [...m.values()];
+}
 function vkDagenHtml() {
   if (vk.dagen.length < 2) return "";
   const d = vk.dagen.map((x) => ({ dag: x.dag, web: Number(x.omzet_web), winkel: Number(x.omzet) - Number(x.omzet_web), totaal: Number(x.omzet), bonnen: Number(x.bonnen) }));
-  const max = Math.max(...d.map((x) => x.totaal), 1);
+  const maanden = d.length > 92, staven = maanden ? vkPerMaand(d) : d;
+  const max = Math.max(...staven.map((x) => x.totaal), 1);
   // Mooie stapgrootte voor de as (1, 2, 2,5 of 5 × 10^n), ongeveer 4 lijnen.
   const ruw = max / 4, macht = 10 ** Math.floor(Math.log10(ruw));
   const stap = [1, 2, 2.5, 5, 10].map((f) => f * macht).find((x) => x >= ruw);
@@ -4013,21 +4029,26 @@ function vkDagenHtml() {
   const besteDag = d.reduce((b, x) => (x.totaal > b.totaal ? x : b));
   const wd = (s) => new Date(s + "T12:00").toLocaleDateString("nl-NL", { weekday: "short", day: "numeric", month: "short" });
   const kort = (s) => { const t = new Date(s + "T12:00"); return `<b>${t.toLocaleDateString("nl-NL", { weekday: "short" })}</b> ${t.toLocaleDateString("nl-NL", { day: "numeric", month: "numeric" })}`; };
-  const toonLabels = d.length <= 31;
-  const bestel = new Map(vk.webDagen.map((x) => [x.dag, Number(x.bonnen)]));
+  const toonLabels = !maanden && d.length <= 31;
+  const bestel = new Map(); // aantal webbestellingen per staaf
+  for (const x of vk.webDagen) {
+    const k = maanden ? x.dag.slice(0, 7) + "-01" : x.dag;
+    bestel.set(k, (bestel.get(k) || 0) + Number(x.bonnen));
+  }
+  const staafNaam = (s) => (maanden ? new Date(s + "T12:00").toLocaleDateString("nl-NL", { month: "short", year: "numeric" }) : wd(s));
   const bestelTxt = (n) => `${n} ${n === 1 ? "bestelling" : "bestellingen"}`;
   return `
     <div class="vk-dagen-kaart">
-      <div class="vk-dagen-kop"><b>Omzet per dag (incl. btw)</b>
-        <span class="ik-uitleg">${metWinkel ? `gemiddeld ${ikEuro(gem)} per winkeldag (${telDagen.length} ${telDagen.length === 1 ? "dag" : "dagen"} met kassaverkoop${d.some((x) => x.dag === vandaag) && d.length > 1 ? ", vandaag nog niet meegeteld" : ""})` : `gemiddeld ${ikEuro(gem)} per dag`} · gemiddeld ${Math.round(klantenGem)} ${metWinkel ? "klanten" : "bestellingen"} per dag, ${ikEuro(perKlant)} per ${metWinkel ? "klant" : "bestelling"} · beste dag ${wd(besteDag.dag)} (${ikEuro(besteDag.totaal)})${vkFilterActief() ? " · alle producten, filters tellen hier niet mee" : ""}</span></div>
+      <div class="vk-dagen-kop"><b>Omzet per ${maanden ? "maand" : "dag"} (incl. btw)</b>
+        <span class="ik-uitleg">${metWinkel ? `gemiddeld ${ikEuro(gem)} per winkeldag (${telDagen.length} ${telDagen.length === 1 ? "dag" : "dagen"} met kassaverkoop${d.some((x) => x.dag === vandaag) && d.length > 1 ? ", vandaag nog niet meegeteld" : ""})` : `gemiddeld ${ikEuro(gem)} per dag`} · gemiddeld ${Math.round(klantenGem)} ${metWinkel ? "klanten" : "bestellingen"} per dag, ${ikEuro(perKlant)} per ${metWinkel ? "klant" : "bestelling"} · beste dag ${maanden ? arDatum(besteDag.dag + "T12:00") : wd(besteDag.dag)} (${ikEuro(besteDag.totaal)})${vkFilterActief() ? " · alle producten, filters tellen hier niet mee" : ""}</span></div>
       ${vk.kanaal === "alles" ? `<div class="vk-legenda ik-uitleg"><span><i class="vk-k-winkel"></i>Winkel (kassa)</span><span><i class="vk-k-web"></i>Webshop</span></div>` : ""}
       <div class="vk-grafiek">
         <div class="vk-yas ik-uitleg">${ticks.map((v) => `<span style="bottom:${v / top * 100}%">${vkKortEuro(v)}</span>`).join("")}</div>
         <div class="vk-plot">
           ${ticks.map((v) => `<div class="vk-grid${v ? "" : " nul"}" style="bottom:${v / top * 100}%"></div>`).join("")}
-          ${gem ? `<div class="vk-gemlijn" style="bottom:${gem / top * 100}%" title="Gemiddeld ${ikEuro(gem)} per winkeldag"><span>gem.</span></div>` : ""}
-          <div class="vk-dagen" role="img" aria-label="Omzet per dag">
-            ${d.map((x) => `<div class="vk-dag" title="${wd(x.dag)}: ${ikEuro(x.totaal)} · ${metWinkel ? `${x.bonnen} klanten` : bestelTxt(x.bonnen)}${metWinkel && vk.kanaal === "alles" ? ` (winkel ${ikEuro(x.winkel)}, webshop ${ikEuro(x.web)} uit ${bestelTxt(bestel.get(x.dag) || 0)})` : ""}">
+          ${gem && !maanden ? `<div class="vk-gemlijn" style="bottom:${gem / top * 100}%" title="Gemiddeld ${ikEuro(gem)} per winkeldag"><span>gem.</span></div>` : ""}
+          <div class="vk-dagen" role="img" aria-label="Omzet per ${maanden ? "maand" : "dag"}"${maanden ? ` style="gap:1px"` : ""}>
+            ${staven.map((x) => `<div class="vk-dag" title="${staafNaam(x.dag)}: ${ikEuro(x.totaal)} · ${metWinkel ? `${x.bonnen} klanten` : bestelTxt(x.bonnen)}${metWinkel && vk.kanaal === "alles" ? ` (winkel ${ikEuro(x.winkel)}, webshop ${ikEuro(x.web)} uit ${bestelTxt(bestel.get(x.dag) || 0)})` : ""}">
               <div class="vk-dag-staaf" style="height:${Math.max(1, x.totaal / top * 100)}%">
                 ${x.web ? `<i class="vk-k-web" style="flex:${x.web}"></i>` : ""}${x.winkel ? `<i class="vk-k-winkel" style="flex:${x.winkel}"></i>` : ""}
               </div>
@@ -4036,7 +4057,7 @@ function vkDagenHtml() {
         </div>
       </div>
       ${toonLabels ? `<div class="vk-xas">${d.map((x) => `<span class="vk-dag-lbl">${kort(x.dag)}</span>`).join("")}</div>` : ""}
-      ${toonLabels ? "" : `<div class="vk-dagen-as ik-uitleg"><span>${wd(d[0].dag)}</span><span>${wd(d[d.length - 1].dag)}</span></div>`}
+      ${toonLabels ? "" : `<div class="vk-dagen-as ik-uitleg"><span>${staafNaam(staven[0].dag)}</span><span>${staafNaam(staven[staven.length - 1].dag)}</span></div>`}
     </div>`;
 }
 
@@ -4045,19 +4066,20 @@ function vkWebTel(dagen) {
 }
 // Webshop per maand: aantal bestellingen en omzet aan producten (zonder verzendkosten).
 function vkWebMaandHtml() {
+  const perJaar = new Set(vk.webDagen.map((x) => x.dag.slice(0, 7))).size > 18, lang = perJaar ? 4 : 7;
   const maanden = new Map();
   for (const x of vk.webDagen) {
-    const k = x.dag.slice(0, 7);
+    const k = x.dag.slice(0, lang);
     if (!maanden.has(k)) maanden.set(k, []);
     maanden.get(k).push(x);
   }
   if (maanden.size < 2) return "";
-  const nu = vkIso(new Date()).slice(0, 7), [van] = vkBereik();
-  const naam = (k) => new Date(k + "-15T12:00").toLocaleDateString("nl-NL", { month: "long", year: "numeric" });
-  const deel = (k) => k === vkIso(van).slice(0, 7) && van.getDate() > 1 ? ` <span class="ik-uitleg">vanaf ${arDatum(van)}</span>` : k === nu ? ` <span class="ik-uitleg">nog bezig</span>` : "";
+  const nu = vkIso(new Date()).slice(0, lang), [van] = vkBereik();
+  const naam = (k) => (perJaar ? k : new Date(k + "-15T12:00").toLocaleDateString("nl-NL", { month: "long", year: "numeric" }));
+  const deel = (k) => k === vkIso(van).slice(0, lang) && (van.getDate() > 1 || (perJaar && van.getMonth() > 0)) ? ` <span class="ik-uitleg">vanaf ${arDatum(van)}</span>` : k === nu ? ` <span class="ik-uitleg">nog bezig</span>` : "";
   return `
     <div class="ik-tabelwrap" style="margin-bottom:14px"><table class="ik-tabel vk-tabel">
-      <thead><tr><th>Webshop per maand</th><th class="n">Bestellingen</th><th class="n">Omzet producten</th><th class="n">Per bestelling</th></tr></thead>
+      <thead><tr><th>Webshop per ${perJaar ? "jaar" : "maand"}</th><th class="n">Bestellingen</th><th class="n">Omzet producten</th><th class="n">Per bestelling</th></tr></thead>
       <tbody>${[...maanden].map(([k, l]) => { const t = vkWebTel(l); return `<tr><td>${naam(k)}${deel(k)}</td><td class="n">${t.n.toLocaleString("nl-NL")}</td><td class="n">${ikEuro(t.omzet)}</td><td class="n">${ikEuro(t.omzet / t.n)}</td></tr>`; }).join("")}</tbody>
     </table></div>`;
 }
@@ -4452,7 +4474,8 @@ const WS_PERIODES = [["7d", "7 dagen"], ["30d", "30 dagen"], ["maand", "Deze maa
 
 function wsBereik() {
   const oud = vk.periode; vk.periode = ws.periode;
-  const b = vkBereik("web"); vk.periode = oud; return b;
+  const [v, t] = vkBereik("web"); vk.periode = oud;
+  return [v < VK_DASHBOARD_START ? new Date(VK_DASHBOARD_START) : v, t];
 }
 async function wsOpenen() { if (!ws.geladen) await wsLaden(); else wsTekenen(); }
 async function wsLaden() {

@@ -11,6 +11,8 @@ Interne browser-app voor Graan & Zo (magazijn, winkel, restaurant), gekoppeld aa
 
 Winkel → **Inkoop & voorraad**: Odin-levering inlezen en controleren (scannen), voorraad tellen, Odin-artikelen bijhouden. Boeken gaat via de databasefuncties `inkoop_ontvangst_boeken` en `voorraad_telling_boeken`.
 
+Winkel → **Voorraad tellen**: jaartelling met de scanner, los van de huidige voorraad (tabellen `tellingen` en `telregels`). Elke keer tellen is een eigen regel, het totaal is de som. Typen gaat met knoppen in beeld, omdat het toetsenbord van de iPad niet opengaat als de scanner verbonden is.
+
 ## Admin
 
 Accounts met `medewerkers.admin = true` (nu alleen Gertjan) krijgen het tabblad **Admin**: kerncijfers, marges per product, verkoop, webshop en de to-dolijst (tabel `projecten`). Andere accounts zien dit niet, en de database geeft hun ook geen verkoop, marges of inkoopprijzen (`private.mag_marges()`).

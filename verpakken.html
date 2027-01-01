@@ -498,11 +498,22 @@ main.wrap:has(#artikelen:not([hidden])) { max-width: none; }
 .vt-uit { display: inline-block; background: var(--warn-soft); color: var(--warn); font-weight: 700; border-radius: 6px; padding: 2px 8px; font-size: .9rem; }
 .vt-al { background: var(--graan-soft); color: var(--graan-ink); border-radius: 8px; padding: 9px 12px; font-size: 1.1rem; }
 .vt-al.nog { background: var(--bg); color: var(--muted); }
-.vt-velden { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
-.vt-veld { display: grid; gap: 3px; border: 0; background: none; color: var(--ink); text-align: left; padding: 0; font-weight: 700; font-size: .85rem; }
-.vt-veld b { display: block; min-width: 92px; min-height: 58px; padding: 6px 12px; border: 2px solid var(--line); border-radius: 10px; background: var(--bg); font: 700 2rem/1.3 var(--font-mono); text-align: center; }
-.vt-veld[aria-pressed="true"] b { border-color: var(--graan); box-shadow: 0 0 0 2px var(--graan); }
-.vt-maal { font-size: 1.4rem; font-weight: 700; padding-bottom: 12px; color: var(--muted); }
+.vt-rijen { display: grid; gap: 6px; }
+.vt-rij { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; border: 2px solid var(--line); border-radius: 10px; background: var(--bg); padding: 7px 8px 7px 12px; cursor: pointer; }
+.vt-rij.gekozen { border-color: var(--graan); background: var(--graan-soft); }
+.vt-maat { font-size: 1.2rem; font-weight: 700; overflow-wrap: anywhere; }
+.vt-maat small { display: block; font-size: .85rem; font-weight: 400; color: var(--muted); }
+.vt-maat small b { color: var(--ink); }
+.vt-stap { display: flex; gap: 6px; align-items: center; }
+.vt-stap button { width: 56px; height: 52px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font: 700 1.7rem/1 var(--font-mono); touch-action: manipulation; }
+.vt-stap button:active { background: var(--graan); color: #2b2000; }
+.vt-stap b { display: block; width: 92px; height: 52px; border: 2px solid var(--line); border-radius: 10px; background: var(--paper); font: 700 1.7rem/48px var(--font-mono); text-align: center; overflow: hidden; }
+.vt-rij.gekozen .vt-stap b { border-color: var(--graan); }
+.vt-rij .btn { padding: 6px 10px; min-height: 40px; font-size: .9rem; flex: 0 0 auto; margin-top: 4px; }
+.vt-prod { padding: 10px 4px; border-bottom: 1.5px solid var(--line); }
+.vt-prod > div { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; }
+.vt-prod > div > span { flex: 1 1 240px; font-weight: 700; }
+.vt-prod ul li { border: 0; padding: 4px 0 4px 14px; }
 .vt-knoppen { display: flex; flex-wrap: wrap; gap: 8px; }
 .vt-knoppen .btn { flex: 0 1 auto; min-height: 48px; }
 .vt-knoppen .btn.ok { flex: 1 1 200px; font-size: 1.15rem; }
@@ -790,7 +801,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Versiecontrole: de browser bewaart de pagina soms lang. Elke 2 minuten
 // kijken of er een nieuwere versie online staat; zo ja, een balk met knop.
-const VERSIE = "2027-01-01 12:00";
+const VERSIE = "2027-01-01 13:00";
 async function versieControle() {
   try {
     const r = await fetch(location.pathname + "?versiecheck=" + Date.now(), { cache: "no-store" });
@@ -3757,7 +3768,9 @@ const vt = {
   wacht: new Map(),    // id → regel die nog verstuurd moet worden
   sinds: null, tot: null, totaal: new Map(),
   fout: "", offline: false,
-  kaart: null,         // wat nu geteld wordt
+  families: new Map(), // id → product met al zijn gewichten (vtFamiliesMaken)
+  famVan: new Map(),   // artikel_id → product
+  kaart: null,         // het product dat nu geteld wordt: { fam, rij, waarden: { rij: "12" }, auto: { rij: true }, … }
   zoek: null,          // { tekst, code } als het zoekscherm openstaat
   tab: "laatste", groepOpen: new Set(),
   apparaat: "",
@@ -3765,7 +3778,7 @@ const vt = {
 try {
   vt.apparaat = localStorage.getItem("gz-vt-apparaat") || vtId();
   localStorage.setItem("gz-vt-apparaat", vt.apparaat);
-  vt.kaart = JSON.parse(localStorage.getItem("gz-vt-kaart") || "null");
+  vt.kaart = JSON.parse(localStorage.getItem("gz-vt-kaart2") || "null");
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
     if (k.startsWith(VT_WACHT)) { const r = JSON.parse(localStorage.getItem(k)); vt.wacht.set(r.id, r); }
@@ -3786,6 +3799,80 @@ function vtGram(a) {
   return m ? vtGetal(m[1]) * (/^k/i.test(m[2]) ? 1000 : 1) : null;
 }
 
+// Eén product = alle gewichten samen: 1 kilo, 2 kilo, 5 kilo, 25 kilo en los. Ze horen bij elkaar als ze in de labelapp
+// hetzelfde product zijn, of zonder het gewicht precies dezelfde naam hebben. Biologisch (B) blijft een eigen product.
+const vtBasis = (naam) => naam.replace(/\b\d+(?:[.,]\d+)?\s*(?:kilo|kg|gram|gr|g)\b\.?/gi, " ").replace(/\(kopie\)|zie onderzijde/gi, " ").replace(/\s+/g, " ").trim() || naam;
+function vtFamiliesMaken(codes) {
+  vt.families = new Map(); vt.famVan = new Map();
+  const opNaam = new Map(), opCode = new Map();
+  const sleutels = (a) => {
+    const c = codes.get(a.label_verpakking_id);
+    if (a.soort === "handelsartikel" && !c) return {};
+    return { c, n: vtBasis(a.naam).toLowerCase().replace(/\((oergraan|semolina)\)/g, "").replace(/[^a-z0-9]/g, "") };
+  };
+  const alle = [...vt.artikelen.values()];
+  for (const a of alle) a.proef = /^TEST_/.test(codes.get(a.label_verpakking_id) || ""); // proeflabels uit de labelapp
+  for (const a of [...alle.filter((x) => x.actief), ...alle.filter((x) => !x.actief)]) {
+    const { c, n } = sleutels(a);
+    let f = (c && opCode.get(c)) || (n && opNaam.get(n));
+    const ander = c && n && opNaam.get(n);
+    if (f && ander && ander !== f && a.actief) { // naam en labelapp wijzen naar twee groepen: samenvoegen
+      for (const x of ander.leden) { f.leden.push(x); vt.famVan.set(x.id, f); }
+      for (const m of [opNaam, opCode]) for (const [k, g] of m) if (g === ander) m.set(k, f);
+      vt.families.delete(ander.id);
+    }
+    if (!f) { f = { id: a.id, leden: [] }; vt.families.set(f.id, f); }
+    f.leden.push(a); vt.famVan.set(a.id, f);
+    if (a.actief || f.leden.length === 1) { if (c) opCode.set(c, f); if (n) opNaam.set(n, f); }
+  }
+  for (const f of vt.families.values()) {
+    const echt = f.leden.filter((a) => a.actief && !a.proef), aan = echt.length ? echt : f.leden.filter((a) => a.actief), basis = aan.length ? aan : f.leden;
+    f.actief = aan.length > 0;
+    f.proef = basis.every((a) => a.proef);
+    const namen = [...new Set(basis.map((a) => basis.length > 1 || a.soort !== "handelsartikel" ? vtBasis(a.naam) : a.naam))];
+    f.naam = namen.reduce((x, y) => { const p = x.split(" "), q = y.split(" "); let i = 0; while (i < p.length && i < q.length && p[i].toLowerCase() === q[i].toLowerCase()) i++; return p.slice(0, i).join(" "); }).replace(/[\s(-]+$/, "") || namen[0];
+    const lev = basis.find((a) => a.leverancier_id);
+    f.lev = lev ? vtLev(lev) : "Zonder leverancier";
+    const maten = new Map();
+    for (const a of f.leden) {
+      const m = a.naam.match(/\b\d+(?:[.,]\d+)?\s*(?:kilo|kg|gram|gr|g)\b/i);
+      const rest = a.naam.toLowerCase().startsWith(f.naam.toLowerCase()) ? a.naam.slice(f.naam.length).trim() : "";
+      a.maat = m ? m[0] : rest || "Stuks";
+      maten.set(a.maat.toLowerCase(), (maten.get(a.maat.toLowerCase()) || 0) + (a.actief && !a.proef ? 1 : 0));
+    }
+    for (const a of f.leden) if (f.leden.length > 1 && maten.get(a.maat.toLowerCase()) > 1) a.maat = a.naam;
+    f.stuks = f.leden.filter((a) => !vtInKg(a)).sort((x, y) => (vtGram(x) || Number(x.netto_gram) || 1e9) - (vtGram(y) || Number(y.netto_gram) || 1e9) || x.naam.localeCompare(y.naam, "nl"));
+    // Kilo's (grote zak, open zak, bak) komen bij de grondstof, en anders bij het grootste gewicht dat een inkoopprijs heeft.
+    const kg = basis.filter(vtInKg), zak = basis.filter((a) => vtGram(a)).sort((x, y) => vtGram(y) - vtGram(x));
+    f.kg = kg[0] || zak.find((a) => vt.inkoop && vt.inkoop.get(a.id) > 0) || zak[0] || null;
+    f.grof = !!kg.length || zak.some((a) => vtGram(a) >= 1000); // meel en bloem: kilo's meteen in beeld
+    f.groteZak = basis.some((a) => !vtInKg(a) && vtGram(a) >= 10000);
+    f.zakkg = kg[0] && Number(kg[0].besteleenheid) > 1 ? String(Number(kg[0].besteleenheid)).replace(".", ",") : "25";
+  }
+}
+const vtFamTotaal = (f) => { // opgeteld over alle gewichten; samen = alles in kilo's, als dat kan
+  const u = { rijen: [], kg: 0, samen: 0, alles: true, geteld: false };
+  for (const a of f.leden) {
+    const t = vt.totaal.get(a.id);
+    if (!t) continue;
+    u.geteld = true;
+    u.kg = vtRond(u.kg + t.kg);
+    if (t.stuks) u.rijen.push([a, t.stuks]);
+    const g = vtGram(a);
+    if (t.stuks && !g) u.alles = false;
+    u.samen = vtRond(u.samen + t.kg + (g ? t.stuks * g / 1000 : 0));
+  }
+  return u;
+};
+const vtFamTekst = (f) => {
+  const u = vtFamTotaal(f);
+  if (!u.geteld) return "";
+  const l = u.rijen.map(([a, n]) => f.stuks.length > 1 || f.grof ? `${vtToon(n)} × ${esc(a.maat)}` : `${vtToon(n)} st`);
+  if (u.kg) l.push(`${vtToon(u.kg)} kg los`);
+  if (!l.length) return "0";
+  return l.join(", ") + (l.length > 1 && u.alles ? ` = ${vtToon(u.samen)} kg` : "");
+};
+
 async function vtOpenen() {
   vtPadTekenen();
   if (!vt.geladen) { $("vtKop").innerHTML = `<div class="ik-bezig">Artikelen laden…</div>`; await vtLaden(); }
@@ -3795,10 +3882,11 @@ async function vtOpenen() {
 
 async function vtLaden() {
   try {
-    const [art, lev, ink] = await Promise.all([
-      sbAlles(() => sb.from("artikelen").select("id, soort, naam, eenheid, plu, ean, prijs, netto_gram, leverancier_id, leverancier_artnr, besteleenheid, actief").order("naam").order("id")),
+    const [art, lev, ink, lbl] = await Promise.all([
+      sbAlles(() => sb.from("artikelen").select("id, soort, naam, eenheid, plu, ean, prijs, netto_gram, leverancier_id, leverancier_artnr, besteleenheid, actief, label_verpakking_id").order("naam").order("id")),
       sbAlles(() => sb.from("leveranciers").select("id, naam").order("id")),
       isAdmin ? sbAlles(() => sb.rpc("inkoopprijzen").order("artikel_id")) : null,
+      sbAlles(() => sb.from("label_verpakkingen").select("id, product_code").order("id")),
     ]);
     vt.leveranciers = new Map(lev.map((l) => [l.id, l.naam]));
     vt.artikelen = new Map(art.map((a) => [a.id, a]));
@@ -3809,6 +3897,9 @@ async function vtLaden() {
       if (ikNorm(a.ean)) bij(vt.opEan, ikNorm(a.ean), a);
       if (a.plu != null) bij(vt.opPlu, Number(a.plu), a);
     }
+    vtFamiliesMaken(new Map(lbl.map((l) => [l.id, l.product_code])));
+    vtOudeKaart();
+    if (vt.kaart && vt.kaart.fam && !vtFam(vt.kaart)) vt.kaart = null;
     await vtTellingHalen();
     await vtRegelsHalen();
     vt.geladen = true;
@@ -3857,6 +3948,7 @@ function vtOptellen() {
     if (r.ingetrokken || !r.artikel_id) continue;
     const t = vt.totaal.get(r.artikel_id) || { stuks: 0, kg: 0 };
     t[r.eenheid] = vtRond(t[r.eenheid] + Number(r.aantal));
+    if (r.eenheid === "stuks") t.inStuks = true;
     vt.totaal.set(r.artikel_id, t);
   }
 }
@@ -3936,7 +4028,7 @@ function vtControle(c) { // klopt het laatste cijfer van de barcode?
   return (10 - (som % 10)) % 10 === Number(c[c.length - 1]);
 }
 function vtZoekCode(code) {
-  const voorkeur = (l) => { const aan = l.filter((a) => a.actief); return aan.length ? aan : l; };
+  const voorkeur = (l) => { const aan = l.filter((a) => a.actief && !a.proef); return aan.length ? aan : l; };
   const opEan = vt.opEan.get(ikNorm(code));
   if (opEan) return { lijst: voorkeur(opEan) };
   // Eerder in deze telling bij een product gezocht.
@@ -3959,62 +4051,92 @@ function vtZoekCode(code) {
   return { lijst: [] };
 }
 
+const vtFam = (k) => k.fam ? vt.famVan.get(k.fam) : null;
 function vtScan(code) {
   if (!vt.geladen || !vt.telling || vt.telling.afgesloten_op) return;
-  if (!vtBewaar()) { vtPiep(false); return; }
   const { lijst, doos } = vtZoekCode(code);
-  if (lijst.length === 1) {
-    vtPiep(true);
-    vtKaartOpenen(lijst[0], { code, gescand: !doos });
-    if (doos) melding("Dit is de barcode van de doos. Typ het aantal losse stuks.");
-  } else {
+  const a = lijst.length === 1 ? lijst[0] : null, k = vt.kaart;
+  const rij = a && (vtInKg(a) ? "los" : a.id);
+  // Een ander gewicht van hetzelfde product, of nog een keer hetzelfde zonder te typen: gewoon verder op deze kaart.
+  const verder = a && k && vtFam(k) === vt.famVan.get(a.id) && (!k.waarden[rij] || k.auto[rij]);
+  if (!verder && !vtBewaar()) { vtPiep(false); return; }
+  if (!a) {
     vtPiep(false);
-    vt.kaart = null; vtKaartBewaren();
-    vt.zoek = { tekst: "", code, keuze: lijst.map((a) => a.id) };
+    vt.zoek = { tekst: "", code, keuze: lijst.map((x) => x.id) };
     vtTekenen();
+    return;
   }
+  vtPiep(true);
+  if (!verder) vtKaartOpenen(a, { code });
+  else { vt.zoek = null; k.rij = rij; k.vers = true; k.codes[a.id] = code; if (vtInKg(a)) k.kgOpen = true; }
+  // Een scan telt als 1 tot je een aantal typt. Kilo's en dozen moet je altijd zelf invullen.
+  if (!vtInKg(a) && !doos) { vt.kaart.waarden[rij] = String(vtGetal(vt.kaart.waarden[rij]) + 1); vt.kaart.auto[rij] = true; }
+  if (doos) melding("Dit is de barcode van de doos. Typ het aantal losse stuks.");
+  vtKaartBewaren();
+  vtTekenen();
 }
 
-// Stuks: een scan telt als 1 tot je een aantal typt. Kilo's moet je altijd zelf invullen.
-function vtKaartOpenen(a, { code = null, gescand = false, omschrijving = null } = {}) {
-  const kg = a && vtInKg(a);
+function vtKaartOpenen(a, { code = null, omschrijving = null } = {}) {
+  const f = a ? vt.famVan.get(a.id) : null;
   vt.zoek = null;
   vt.kaart = {
-    artikel_id: a ? a.id : null, omschrijving, code,
-    stuks: gescand && !kg ? "1" : "", zakken: "", zakkg: a && kg && Number(a.besteleenheid) > 1 ? String(Number(a.besteleenheid)).replace(".", ",") : "25", los: "",
-    auto: gescand && !kg, vers: true, kgOpen: kg,
-    veld: !kg ? "stuks" : a.plu == null ? "zakken" : "los",
+    fam: a ? a.id : null, omschrijving, code, codes: a && code ? { [a.id]: code } : {},
+    waarden: {}, auto: {}, zakkg: f ? f.zakkg : "25", vers: true,
+    kgOpen: !f || (f.grof && !!f.kg),
+    rij: !f ? "stuks" : vtInKg(a) ? (a.plu == null && !f.groteZak ? "zakken" : "los") : a.id,
   };
   vtKaartBewaren();
   vtTekenen();
 }
 function vtKaartBewaren() {
-  try { if (vt.kaart) localStorage.setItem("gz-vt-kaart", JSON.stringify(vt.kaart)); else localStorage.removeItem("gz-vt-kaart"); } catch (e) {}
+  try { if (vt.kaart) localStorage.setItem("gz-vt-kaart2", JSON.stringify(vt.kaart)); else localStorage.removeItem("gz-vt-kaart2"); } catch (e) {}
 }
-function vtKaartTotaal(k) {
-  return { stuks: vtRond(vtGetal(k.stuks)), kg: vtRond(vtGetal(k.zakken) * vtGetal(k.zakkg) + vtGetal(k.los)), heeftStuks: k.stuks !== "", heeftKg: k.zakken !== "" || k.los !== "" };
+// Een aantal dat nog openstond in de vorige versie van dit scherm, meenemen.
+function vtOudeKaart() {
+  try {
+    const o = JSON.parse(localStorage.getItem("gz-vt-kaart") || "null");
+    localStorage.removeItem("gz-vt-kaart");
+    const a = o && o.artikel_id ? vt.artikelen.get(o.artikel_id) : null;
+    if (!o || vt.kaart || (!a && !o.omschrijving)) return;
+    const hoofd = a ? a.id : "stuks", waarden = {};
+    if (o.stuks) waarden[hoofd] = o.stuks;
+    if (o.zakken) waarden.zakken = o.zakken;
+    if (o.los) waarden.los = o.los;
+    vt.kaart = { fam: a ? a.id : null, omschrijving: o.omschrijving, code: o.code, codes: a && o.code ? { [a.id]: o.code } : {}, waarden, auto: {}, zakkg: o.zakkg || "25", vers: true, kgOpen: true, rij: a && vtInKg(a) ? "los" : hoofd };
+    vtKaartBewaren();
+  } catch (e) {}
 }
+// Wat er op de kaart is ingevuld, als regels voor de database.
+function vtKaartRegels(k) {
+  const f = vtFam(k), uit = [], w = k.waarden;
+  const los = { artikel_id: null, omschrijving: k.omschrijving, code: k.code };
+  for (const [rij, x] of Object.entries(w)) {
+    if (x === "" || x == null || ["zakken", "los", "zakkg"].includes(rij)) continue;
+    uit.push({ ...(f ? { artikel_id: rij, omschrijving: null, code: k.codes[rij] || null } : los), aantal: vtRond(vtGetal(x)), eenheid: "stuks", toelichting: null });
+  }
+  if (w.zakken || w.los) {
+    const kg = vtRond(vtGetal(w.zakken) * vtGetal(k.zakkg) + vtGetal(w.los));
+    uit.push({ ...(f ? { artikel_id: f.kg.id, omschrijving: null, code: k.codes[f.kg.id] || null } : los), aantal: kg, eenheid: "kg", toelichting: vtGetal(w.zakken) ? `${w.zakken} × ${k.zakkg} kg${vtGetal(w.los) ? ` + ${w.los} kg los` : ""}` : null });
+  }
+  return uit;
+}
+const vtRegelTekst = (r) => r.eenheid === "kg" ? `${vtToon(r.aantal)} kg` : r.artikel_id && vt.famVan.get(r.artikel_id).stuks.length > 1 ? `${vtToon(r.aantal)} × ${vt.artikelen.get(r.artikel_id).maat}` : `${vtToon(r.aantal)} st`;
 
 // Bewaart de kaart die openstaat. false = er klopt iets niet en de kaart blijft open.
 function vtBewaar(bevestigd = false) {
   const k = vt.kaart;
   if (!k) return true;
-  const t = vtKaartTotaal(k);
-  if (!t.heeftStuks && !t.heeftKg) {
+  const regels = vtKaartRegels(k), tekst = regels.map(vtRegelTekst).join(" + ");
+  if (!regels.length) {
     if (bevestigd) { melding("Typ eerst een aantal", true); return false; }
     vt.kaart = null; vtKaartBewaren();
-    melding(`${vtNaamVan(k)}: niets ingevuld, dus niet geteld`, true);
+    melding(`${k.omschrijving || vtFam(k).naam}: niets ingevuld, dus niet geteld`, true);
     return true;
   }
-  if (t.stuks >= 100000 || t.kg >= 100000) { melding("Dat aantal is te groot. Typ het opnieuw.", true); return false; }
-  if (!bevestigd && (t.stuks > 999 || t.kg > 2500)) { melding(`Klopt ${vtHoeveel(t)}? Tik dan op Opslaan en scan daarna opnieuw.`, true); return false; }
+  if (regels.some((r) => r.aantal >= 100000)) { melding("Dat aantal is te groot. Typ het opnieuw.", true); return false; }
+  if (!bevestigd && regels.some((r) => r.aantal > (r.eenheid === "kg" ? 2500 : 999))) { melding(`Klopt ${tekst}? Tik dan op Opslaan en scan daarna opnieuw.`, true); return false; }
   if (!vt.telling || vt.telling.afgesloten_op) { melding("Er is geen open telling", true); return false; }
-  const regel = (aantal, eenheid, toelichting) => vtInWacht({
-    id: vtId(), telling_id: vt.telling.id, artikel_id: k.artikel_id, omschrijving: k.omschrijving, code: k.code,
-    aantal, eenheid, toelichting, apparaat: vt.apparaat, geteld_op: new Date().toISOString(), ingetrokken: false,
-  });
-  if (t.heeftStuks) regel(t.stuks, "stuks", null);
-  if (t.heeftKg) regel(t.kg, "kg", vtGetal(k.zakken) ? `${k.zakken} × ${k.zakkg} kg${vtGetal(k.los) ? ` + ${k.los} kg los` : ""}` : null);
+  for (const r of regels) vtInWacht({ id: vtId(), telling_id: vt.telling.id, ...r, apparaat: vt.apparaat, geteld_op: new Date().toISOString(), ingetrokken: false });
   vt.kaart = null; vtKaartBewaren();
   vtBijwerken();
   return true;
@@ -4042,24 +4164,32 @@ function vtToets(t) {
   const k = vt.kaart;
   if (!k || !/^[\d,.⌫]$/.test(t)) return;
   if (t === ".") t = ",";
-  let v = k.vers ? "" : k[k.veld];
+  const zakkg = k.rij === "zakkg";
+  let v = k.vers ? "" : (zakkg ? k.zakkg : k.waarden[k.rij]) || "";
   if (t === "⌫") v = v.slice(0, -1);
   else if (t === ",") { if (!v.includes(",")) v = (v || "0") + ","; }
   else if (v.length < 8) v = v === "0" ? t : v + t;
   k.vers = false;
-  if (k.veld === "stuks") k.auto = false;
-  k[k.veld] = v;
+  if (zakkg) k.zakkg = v; else { k.waarden[k.rij] = v; delete k.auto[k.rij]; }
   vtKaartBewaren();
   vtKaartTekenen();
 }
-
-function vtVeldKiezen(veld) {
+function vtRijKiezen(rij) {
   const k = vt.kaart;
   if (!k) return;
-  if (veld !== "stuks") { k.kgOpen = true; if (k.auto) { k.stuks = ""; k.auto = false; } }
-  k.veld = veld; k.vers = true;
+  if (rij === "zakken" || rij === "los") k.kgOpen = true;
+  k.rij = rij; k.vers = true;
   vtKaartBewaren();
   vtKaartTekenen();
+}
+function vtStap(rij, n) {
+  const k = vt.kaart;
+  if (!k) return;
+  const nu = vtGetal(k.waarden[rij]);
+  if (n < 0 && !nu) melding("Hier is nu niets ingevuld. Iets dat al is opgeslagen, haal je weg met Ongedaan maken onder Laatst geteld.");
+  else { k.waarden[rij] = String(Math.max(0, vtRond(nu + n))).replace(".", ","); if (!vtGetal(k.waarden[rij])) k.waarden[rij] = ""; }
+  delete k.auto[rij];
+  vtRijKiezen(rij);
 }
 
 // Scanner (typt snel en eindigt meestal met Enter) en gewoon toetsenbord komen hier samen binnen.
@@ -4123,6 +4253,7 @@ function vtTekenen() {
   vtLijstTekenen();
   vtFocus();
 }
+const vtAantalProducten = () => { const n = new Set([...vt.totaal.keys()].map((id) => vt.famVan.get(id))).size; return `${n} product${n === 1 ? "" : "en"} geteld`; };
 function vtKopTekenen() {
   if (!vt.geladen) return;
   const t = vt.telling, n = vt.wacht.size;
@@ -4132,7 +4263,7 @@ function vtKopTekenen() {
       ${n ? `<p class="vt-onb">${n} telling${n === 1 ? "" : "en"} van dit apparaat ${n === 1 ? "is" : "zijn"} nog niet verstuurd.</p>` : ""}`;
     return;
   }
-  $("vtKop").innerHTML = `<div class="vt-kop"><h2>${esc(t.naam)}</h2><span class="vt-sub">${vt.totaal.size} product${vt.totaal.size === 1 ? "" : "en"} geteld</span>
+  $("vtKop").innerHTML = `<div class="vt-kop"><h2>${esc(t.naam)}</h2><span class="vt-sub">${vtAantalProducten()}</span>
     <span class="vt-net ${vt.offline || n ? "wacht" : ""}">${vt.fout ? `${n} niet opgeslagen: ${esc(vt.fout)}` : vt.offline ? `Geen verbinding. Tel gewoon door${n ? `, ${n} bewaard op dit apparaat` : ""}.` : n ? `${n} aan het opslaan…` : "✓ Alles opgeslagen"}</span></div>`;
 }
 function vtKaartTekenen() {
@@ -4141,37 +4272,56 @@ function vtKaartTekenen() {
     vtZet(el, `<div class="vt-kaart leeg-k"><div><strong>Scan een product</strong>Typ daarna het aantal en scan meteen het volgende.<br>Zonder typen telt elke scan als 1.</div></div>`);
     return;
   }
-  const a = k.artikel_id ? vt.artikelen.get(k.artikel_id) : null;
-  const kgArt = a && vtInKg(a), magKg = !a || kgArt || vtGram(a);
-  const t = vtKaartTotaal(k), al = a && vt.totaal.get(a.id);
-  const veld = (id, naam) => `<button type="button" class="vt-veld" data-vt="veld" data-veld="${id}" aria-pressed="${k.veld === id}">${naam}<b>${esc(k[id]) || "&nbsp;"}</b></button>`;
-  const doos = a && !kgArt && Number(a.besteleenheid) > 1 ? Number(a.besteleenheid) : 0;
-  const som = (v, w) => vtRond(v + w);
+  const f = vtFam(k), w = k.waarden;
+  const rij = (id, naam, sub, extra = "") => `<div class="vt-rij ${k.rij === id ? "gekozen" : ""}" data-vt="rij" data-rij="${id}">
+    <div class="vt-maat">${naam}${sub ? `<small>${sub}</small>` : ""}${extra}</div>
+    <div class="vt-stap"><button type="button" data-vt="stap" data-rij="${id}" data-n="-1" aria-label="Eén eraf">−</button><b>${esc(w[id]) || "&nbsp;"}</b><button type="button" data-vt="stap" data-rij="${id}" data-n="1" aria-label="Eén erbij">+</button></div></div>`;
+  const rijen = [];
+  let al = 0;
+  if (f) {
+    for (const a of f.stuks) {
+      const t = vt.totaal.get(a.id);
+      if (!(a.actief && !a.proef) && !t && w[a.id] == null && k.fam !== a.id && f.actief) continue;
+      const doos = a.soort === "handelsartikel" && Number(a.besteleenheid) > 1 ? Number(a.besteleenheid) : 0;
+      rijen.push(rij(a.id, f.stuks.length > 1 || f.grof ? esc(a.maat) : "Aantal stuks",
+        [t && t.stuks ? `<b>al geteld: ${vtToon(t.stuks)}</b>` : "", a.plu != null ? "PLU " + a.plu : "", a.prijs ? ikEuro(a.prijs) : "", a.actief ? "" : "staat uit in de artikelenlijst"].filter(Boolean).join(" · "),
+        doos ? `<button type="button" class="btn inpak" data-vt="stap" data-rij="${a.id}" data-n="${doos}">+ doos van ${vtToon(doos)}</button>` : ""));
+    }
+    al = vtFamTotaal(f).kg;
+  } else rijen.push(rij("stuks", "Aantal stuks", ""));
+  const magKg = !f || f.kg;
+  if (magKg && k.kgOpen) {
+    if (!f || !f.groteZak || w.zakken) rijen.push(rij("zakken", `Grote zakken van ${esc(k.zakkg) || "…"} kg`, "Alleen volle, dichte zakken", `<button type="button" class="btn ${k.rij === "zakkg" ? "primair" : "inpak"}" data-vt="rij" data-rij="zakkg">${k.rij === "zakkg" ? "Typ nu het gewicht van de zak" : "Ander gewicht"}</button>`));
+    rijen.push(rij("los", "Los of open zak, in kg", al ? `<b>al geteld: ${vtToon(al)} kg</b>${!f.groteZak ? " (met de grote zakken)" : ""}` : "Mag met komma, bijvoorbeeld 4,5"));
+  }
+  const regels = vtKaartRegels(k), eerder = f ? vtFamTekst(f) : "";
   vtZet(el, `<div class="vt-kaart">
-    <div><div class="vt-lev">${a ? esc(vtLev(a)) : "Zelf opgeschreven"}</div>
-      <div class="vt-naam">${esc(vtNaamVan(k))}</div>
-      <div class="vt-sub">${[a && a.plu != null ? "PLU " + a.plu : "", a && a.ean ? esc(a.ean) : k.code ? esc(k.code) : "", a && a.prijs ? `${ikEuro(a.prijs)}${kgArt ? " per kg" : ""}` : ""].filter(Boolean).join(" · ")}</div>
-      ${a && !a.actief ? `<span class="vt-uit">Staat uit in de artikelenlijst. Je kunt het wel tellen.</span>` : ""}</div>
-    ${al ? `<div class="vt-al">Al geteld: <b>${vtHoeveel(al)}</b>${t.heeftStuks || t.heeftKg ? ` → wordt samen <b>${vtHoeveel({ stuks: som(al.stuks, t.stuks), kg: som(al.kg, t.kg) })}</b>` : ". Wat je nu invult, komt erbij."}</div>` : `<div class="vt-al nog">Nog niet geteld</div>`}
-    ${kgArt ? "" : `<div class="vt-velden">${veld("stuks", "Aantal stuks")}${doos ? `<button type="button" class="btn inpak" style="flex:0 0 auto;min-height:58px" data-vt="doos" data-n="${doos}">+ doos van ${vtToon(doos)}</button>` : ""}</div>`}
-    ${k.kgOpen ? `<div class="vt-velden">${veld("zakken", "Volle zakken")}<span class="vt-maal">×</span>${veld("zakkg", "Kg per zak")}<span class="vt-maal">+</span>${veld("los", "Kg los of open zak")}</div>${t.heeftKg ? `<div class="vt-sub">Samen ${vtToon(t.kg)} kg</div>` : ""}` : ""}
+    <div><div class="vt-lev">${f ? esc(f.lev) : "Zelf opgeschreven"}</div>
+      <div class="vt-naam">${esc(f ? f.naam : k.omschrijving)}</div>
+      ${!f && k.code ? `<div class="vt-sub">${esc(k.code)}</div>` : ""}</div>
+    ${eerder ? `<div class="vt-al">Al geteld: <b>${eerder}</b>. Wat je nu invult, komt erbij.</div>` : `<div class="vt-al nog">Nog niet geteld</div>`}
+    <div class="vt-rijen">${rijen.join("")}</div>
     <div class="vt-knoppen">
-      <button type="button" class="btn ok" data-vt="opslaan">Opslaan${t.heeftStuks || t.heeftKg ? ` (${[t.heeftStuks ? vtToon(t.stuks) + " st" : "", t.heeftKg ? vtToon(t.kg) + " kg" : ""].filter(Boolean).join(" + ")})` : ""}</button>
-      ${magKg && !k.kgOpen ? `<button type="button" class="btn inpak" data-vt="veld" data-veld="zakken">Grote zakken of kilo's</button>` : ""}
+      <button type="button" class="btn ok" data-vt="opslaan">Opslaan${regels.length ? ` (${esc(regels.map(vtRegelTekst).join(" + "))})` : ""}</button>
+      ${magKg && !k.kgOpen ? `<button type="button" class="btn inpak" data-vt="rij" data-rij="los">Ook los of grote zak</button>` : ""}
       <button type="button" class="btn stil" data-vt="weg">Niet tellen</button>
     </div></div>`);
 }
+// Zoekt per product; bij een PLU wordt meteen het goede gewicht gekozen.
 function vtZoeken(tekst) {
   const q = tekst.trim().toLowerCase();
   if (!q) return [];
   const w = q.split(/\s+/), uit = [];
-  for (const a of vt.artikelen.values()) {
-    const plu = /^\d+$/.test(q) && String(a.plu) === q;
-    if (!plu && (q.length < 2 || !w.every((x) => (a.naam + " " + vtLev(a) + " " + (a.leverancier_artnr || "")).toLowerCase().includes(x)))) continue;
-    uit.push([plu ? 0 : a.naam.toLowerCase().startsWith(q) ? 1 : 2, a]);
+  for (const f of vt.families.values()) {
+    if (f.proef) continue;
+    const plu = /^\d+$/.test(q) && f.leden.find((a) => String(a.plu) === q && (a.actief || !f.actief));
+    if (!plu && (q.length < 2 || !w.every((x) => (f.naam + " " + f.lev + " " + f.leden.filter((a) => a.actief || !f.actief).map((a) => a.naam + " " + (a.leverancier_artnr || "")).join(" ")).toLowerCase().includes(x)))) continue;
+    const eerste = f.stuks.find((a) => a.actief) || f.leden.find((a) => a.actief) || f.leden[0];
+    uit.push([plu ? 0 : f.naam.toLowerCase().startsWith(q) ? 1 : 2, f, plu || eerste]);
   }
-  return uit.sort((x, y) => Number(y[1].actief) - Number(x[1].actief) || x[0] - y[0]).slice(0, 40).map((x) => x[1]);
+  return uit.sort((x, y) => Number(y[1].actief) - Number(x[1].actief) || x[0] - y[0] || x[1].naam.localeCompare(y[1].naam, "nl")).slice(0, 40).map(([, f, a]) => ({ f, a }));
 }
+const vtMaten = (f) => { const l = f.stuks.filter((a) => a.actief && !a.proef); return [...(l.length > 1 || f.grof ? l.map((a) => a.maat) : []), ...(f.leden.some((a) => vtInKg(a) && a.actief) ? ["los per kg"] : [])].join(", "); };
 function vtZoekTekenen() {
   const z = vt.zoek, keuze = (z.keuze || []).map((id) => vt.artikelen.get(id));
   const lijst = z.tekst.trim() ? vtZoeken(z.tekst) : keuze;
@@ -4180,19 +4330,27 @@ function vtZoekTekenen() {
     ${z.code ? `<div class="vt-onb">${keuze.length ? "Meerdere producten hebben deze barcode. Tik op het goede product." : `Barcode ${esc(z.code)} staat nergens bij. Zoek het product op naam, of schrijf het op.`}</div>` : ""}
     <div class="vt-zoekvak">${z.tekst ? `<span>${esc(z.tekst)}</span>` : `<span class="hint">Typ een deel van de naam, of de PLU</span>`}<button type="button" class="btn stil" data-vt="zoekdicht">Sluiten</button></div>
     <div class="vt-letters">${rij("1234567890")}${rij("qwertyuiop")}${rij("asdfghjkl")}<div>${[..."zxcvbnm"].map((k) => `<button type="button" data-vt="toets" data-k="${k}">${k}</button>`).join("")}<button type="button" data-vt="toets" data-k="⌫" aria-label="Wissen">⌫</button></div><div><button type="button" class="breed" data-vt="toets" data-k=" ">spatie</button></div></div>
-    <div class="vt-res">${lijst.map((a) => { const t = vt.totaal.get(a.id); return `<button type="button" data-vt="kies" data-id="${a.id}"><b>${esc(a.naam)}</b><span class="vt-sub">${esc(vtLev(a))}${a.plu != null ? " · PLU " + a.plu : ""}${vtInKg(a) ? " · per kg" : a.prijs ? " · " + ikEuro(a.prijs) : ""}${a.actief ? "" : " · staat uit"}${t ? ` · al geteld ${vtHoeveel(t)}` : ""}</span></button>`; }).join("")}</div>
+    <div class="vt-res">${z.tekst.trim()
+      ? lijst.map(({ f, a }) => { const t = vtFamTekst(f); return `<button type="button" data-vt="kies" data-id="${a.id}"><b>${esc(f.naam)}</b><span class="vt-sub">${esc([vtMaten(f), f.lev, f.actief ? "" : "staat uit"].filter(Boolean).join(" · "))}${t ? ` · al geteld: ${t}` : ""}</span></button>`; }).join("")
+      : lijst.map((a) => `<button type="button" data-vt="kies" data-id="${a.id}"><b>${esc(a.naam)}</b><span class="vt-sub">${esc(vtLev(a))}${a.prijs ? " · " + ikEuro(a.prijs) : ""}</span></button>`).join("")}</div>
     ${z.tekst.trim().length >= 2 ? `<p><button type="button" class="btn inpak" data-vt="opschrijven">Staat er niet bij: opschrijven als “${esc(z.tekst.trim())}”</button></p>` : ""}`;
 }
 
-const vtNogNiet = () => [...vt.artikelen.values()].filter((a) => a.actief && !vt.totaal.has(a.id));
+// Gewichten die nog nergens geteld zijn. Zijn er alleen kilo's van een product, dan zijn de zakjes dus nog open.
+const vtOpenLeden = (f) => f.leden.filter((a) => a.actief && !a.proef && !(vt.totaal.has(a.id) && (vtInKg(a) || vt.totaal.get(a.id).inStuks)));
+const vtNogNiet = () => [...vt.families.values()].filter((f) => f.actief && vtOpenLeden(f).length).sort((x, y) => x.naam.localeCompare(y.naam, "nl"));
 // Waarde tegen inkoopprijs (zonder btw); null = geen inkoopprijs bekend of niet om te rekenen.
+function vtKiloPrijs(a) {
+  const p = vt.inkoop && vt.inkoop.get(a.id), g = vtInKg(a) ? 1000 : vtGram(a);
+  return p > 0 && g ? p / (g / 1000) : null;
+}
 function vtWaarde(a, t) {
   const p = vt.inkoop && vt.inkoop.get(a.id);
-  if (!(p > 0)) return null;
-  if (vtInKg(a)) return t.stuks ? null : t.kg * p;
-  const g = vtGram(a);
-  if (t.kg && !g) return null;
-  return t.stuks * p + (t.kg ? t.kg * p / (g / 1000) : 0);
+  if (t.stuks && (vtInKg(a) || !(p > 0))) return null;
+  if (!t.kg) return p > 0 ? t.stuks * p : null;
+  // Losse kilo's zonder eigen inkoopprijs: de kiloprijs van een ander gewicht van hetzelfde product, het grootste eerst.
+  const kilo = vtKiloPrijs(a) ?? vt.famVan.get(a.id).leden.filter((x) => x.actief).sort((x, y) => (vtGram(y) || 0) - (vtGram(x) || 0)).map(vtKiloPrijs).find((x) => x != null);
+  return kilo == null ? null : t.stuks * (p || 0) + t.kg * kilo;
 }
 function vtLijstTekenen() {
   const el = $("vtLijst");
@@ -4203,18 +4361,25 @@ function vtLijstTekenen() {
   if (isAdmin) tabs.push(["waarde", "Waarde", null]);
   $("vtTabs").innerHTML = tabs.map(([id, n, c]) => `<button type="button" data-vt="tab" data-tab="${id}" aria-pressed="${vt.tab === id}">${n}${c == null ? "" : ` <span class="n">${c}</span>`}</button>`).join("");
   const open = !vt.telling.afgesloten_op;
-  const regel = (r) => `<li class="${r.ingetrokken ? "weg" : ""}"><span>${esc(vtNaamVan(r))}<small>${new Date(r.geteld_op).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" })} · ${r.apparaat === vt.apparaat ? "dit apparaat" : "ander apparaat"}${r.toelichting ? " · " + esc(r.toelichting) : ""}${!r.artikel_id && r.code ? " · " + esc(r.code) : ""}</small></span><b class="hv">${vtToon(r.aantal)} ${r.eenheid === "kg" ? "kg" : "st"}</b>${r.ingetrokken ? "<small>ongedaan gemaakt</small>" : open ? `<button type="button" class="btn stil" data-vt="intrekken" data-id="${r.id}">Ongedaan maken</button>` : ""}</li>`;
+  const regel = (r) => `<li><span>${r.artikel_id ? vtRegelTekst(r) : `${esc(r.omschrijving)}: ${vtRegelTekst(r)}`}<small>${new Date(r.geteld_op).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" })} · ${r.apparaat === vt.apparaat ? "dit apparaat" : "ander apparaat"}${r.toelichting ? " · " + esc(r.toelichting) : ""}${!r.artikel_id && r.code ? " · " + esc(r.code) : ""}</small></span>${open ? `<button type="button" class="btn stil" data-vt="intrekken" data-id="${r.id}">Ongedaan maken</button>` : ""}</li>`;
+  // Per product, met daaronder elke keer dat het geteld is.
+  const perProduct = (l) => {
+    const g = new Map();
+    for (const r of l) { const f = vt.famVan.get(r.artikel_id); if (!g.has(f || r.id)) g.set(f || r.id, []); g.get(f || r.id).push(r); }
+    return [...g].slice(0, 40).map(([f, rs]) => !f.leden ? `<ul class="vt-lijst">${rs.map(regel).join("")}</ul>` : `<div class="vt-prod"><div><span>${esc(f.naam)}</span><b class="hv">${vtFamTekst(f)}</b>${open ? `<button type="button" class="btn inpak" style="flex:0 0 auto" data-vt="kies" data-id="${rs[0].artikel_id}">Erbij tellen</button>` : ""}</div>
+      <ul class="vt-lijst">${rs.map(regel).join("")}</ul></div>`).join("");
+  };
   const opTijd = (x, y) => new Date(y.geteld_op) - new Date(x.geteld_op);
   if (vt.tab === "laatste") {
-    const l = alle.sort(opTijd).slice(0, 60);
-    el.innerHTML = l.length ? `<ul class="vt-lijst">${l.map(regel).join("")}</ul>` : `<div class="leeg"><strong>Nog niets geteld</strong>Wat je scant, komt hier te staan.</div>`;
+    const l = alle.filter((r) => !r.ingetrokken).sort(opTijd);
+    el.innerHTML = l.length ? perProduct(l) : `<div class="leeg"><strong>Nog niets geteld</strong>Wat je scant, komt hier te staan.</div>`;
   } else if (vt.tab === "zelf") {
     el.innerHTML = zelf.length ? `<ul class="vt-lijst">${zelf.sort(opTijd).map(regel).join("")}</ul>` : `<div class="leeg"><strong>Niets opgeschreven</strong>Producten die niet in de lijst staan, schrijf je op via Zoeken.</div>`;
   } else if (vt.tab === "nog") {
     const g = new Map();
-    for (const a of nog) { const l = vtLev(a); if (!g.has(l)) g.set(l, []); g.get(l).push(a); }
-    el.innerHTML = `<p class="ik-uitleg" style="margin-bottom:10px">Heb je iets niet? Dan hoef je niets te doen. Met <b>0</b> haal je het uit deze lijst.</p>` + [...g].sort((x, y) => x[0].localeCompare(y[0], "nl")).map(([l, as]) => `
-      <details class="vt-groep" data-groep="${esc(l)}" ${vt.groepOpen.has(l) ? "open" : ""}><summary>${esc(l)} <span>nog ${as.length}</span></summary>${vt.groepOpen.has(l) ? `<ul class="vt-lijst">${as.map((a) => `<li><span>${esc(a.naam)}<small>${a.plu != null ? "PLU " + a.plu : "geen PLU"}${vtInKg(a) ? " · per kg" : ""}</small></span>${open ? `<button type="button" class="btn inpak" style="flex:0 0 auto" data-vt="kies" data-id="${a.id}">Tellen</button><button type="button" class="btn stil" data-vt="nul" data-id="${a.id}" aria-label="${esc(a.naam)}: 0">0</button>` : ""}</li>`).join("")}</ul>` : ""}</details>`).join("");
+    for (const f of nog) { if (!g.has(f.lev)) g.set(f.lev, []); g.get(f.lev).push(f); }
+    el.innerHTML = `<p class="ik-uitleg" style="margin-bottom:10px">Heb je iets niet? Dan hoef je niets te doen. Met <b>0</b> haal je het product uit deze lijst.</p>` + [...g].sort((x, y) => x[0].localeCompare(y[0], "nl")).map(([l, as]) => `
+      <details class="vt-groep" data-groep="${esc(l)}" ${vt.groepOpen.has(l) ? "open" : ""}><summary>${esc(l)} <span>nog ${as.length}</span></summary>${vt.groepOpen.has(l) ? `<ul class="vt-lijst">${as.map((f) => { const o = vtOpenLeden(f), t = vtFamTekst(f); return `<li><span>${esc(f.naam)}<small>${t ? `wel geteld: ${t} · nog niet: ` : ""}${esc(o.map((a) => vtInKg(a) ? "los per kg" : f.stuks.length > 1 || f.grof ? a.maat : a.plu != null ? "PLU " + a.plu : "geen PLU").join(", "))}</small></span>${open ? `<button type="button" class="btn inpak" style="flex:0 0 auto" data-vt="kies" data-id="${o[0].id}">Tellen</button><button type="button" class="btn stil" data-vt="nul" data-id="${o[0].id}" aria-label="${esc(f.naam)}: 0">0</button>` : ""}</li>`; }).join("")}</ul>` : ""}</details>`).join("");
   } else vtWaardeTekenen(el, zelf);
 }
 function vtWaardeRijen() {
@@ -4228,7 +4393,7 @@ function vtWaardeTekenen(el, zelf) {
   const tot = rijen.reduce((s, r) => s + (r.w || 0), 0);
   el.innerHTML = `<div class="vk-kpis">
       <div class="vk-kpi"><b>${ikEuro(tot)}</b><span>Waarde tegen inkoopprijs, zonder btw</span></div>
-      <div class="vk-kpi"><b>${rijen.length}</b><span>Producten geteld</span></div>
+      <div class="vk-kpi"><b>${rijen.length}</b><span>Artikelen geteld (elk gewicht apart)</span></div>
       <div class="vk-kpi"><b>${zonder.length + zelf.length}</b><span>Geteld zonder inkoopprijs, zit niet in de waarde</span></div></div>
     <div class="vt-acties"><button type="button" class="btn inpak" style="flex:0 0 auto" data-vt="export">Downloaden voor Excel</button>${vt.telling.afgesloten_op ? "" : `<button type="button" class="btn stil" data-vt="afsluiten">Telling afsluiten</button>`}</div>
     <div class="ik-tabelwrap"><table class="ik-tabel"><thead><tr><th>Leverancier</th><th>Producten</th><th>Zonder prijs</th><th>Waarde</th></tr></thead><tbody>${[...lev].sort((x, y) => y[1].w - x[1].w).map(([l, x]) => `<tr><td>${esc(l)}</td><td class="n">${x.n}</td><td class="n">${x.z || ""}</td><td class="n">${ikEuro(x.w)}</td></tr>`).join("")}</tbody></table></div>
@@ -4237,10 +4402,10 @@ function vtWaardeTekenen(el, zelf) {
 function vtExport() {
   // Een tekst die met = + - @ begint, zou Excel als formule uitvoeren.
   const cel = (v) => { let s = v == null ? "" : typeof v === "number" ? String(Math.round(v * 10000) / 10000).replace(".", ",") : String(v); if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
-  const rijen = [["Leverancier", "Artikel", "PLU", "Barcode", "Stuks", "Kg", "Inkoopprijs", "Per", "Waarde excl. btw", "Opmerking"]];
-  for (const { a, t, w } of vtWaardeRijen()) rijen.push([vtLev(a), a.naam, a.plu == null ? "" : String(a.plu), a.ean ? `="${String(a.ean).replace(/\D/g, "")}"` : "", t.stuks, t.kg, vt.inkoop.get(a.id) ?? null, vtInKg(a) ? "kg" : "stuk", w == null ? null : Math.round(w * 100) / 100, [w == null && (t.stuks || t.kg) ? "geen inkoopprijs" : "", a.actief ? "" : "staat uit"].filter(Boolean).join(", ")]);
-  for (const r of vtAlle().filter((x) => !x.artikel_id && !x.ingetrokken)) rijen.push(["Zelf opgeschreven", r.omschrijving, "", r.code && /^\d+$/.test(r.code) ? `="${r.code}"` : r.code || "", r.eenheid === "stuks" ? Number(r.aantal) : 0, r.eenheid === "kg" ? Number(r.aantal) : 0, null, "", null, "geen inkoopprijs"]);
-  const tekst = "\ufeff" + rijen.map((r) => r.map((v, i) => i === 3 && /^="\d+"$/.test(v) ? `"${v.replace(/"/g, '""')}"` : cel(v)).join(";")).join("\r\n");
+  const rijen = [["Leverancier", "Product", "Artikel", "PLU", "Barcode", "Stuks", "Kg", "Inkoopprijs", "Per", "Waarde excl. btw", "Opmerking"]];
+  for (const { a, t, w } of vtWaardeRijen()) rijen.push([vtLev(a), vt.famVan.get(a.id).naam, a.naam, a.plu == null ? "" : String(a.plu), a.ean ? `="${String(a.ean).replace(/\D/g, "")}"` : "", t.stuks, t.kg, vt.inkoop.get(a.id) ?? null, vtInKg(a) ? "kg" : "stuk", w == null ? null : Math.round(w * 100) / 100, [w == null && (t.stuks || t.kg) ? "geen inkoopprijs" : "", a.actief ? "" : "staat uit"].filter(Boolean).join(", ")]);
+  for (const r of vtAlle().filter((x) => !x.artikel_id && !x.ingetrokken)) rijen.push(["Zelf opgeschreven", r.omschrijving, r.omschrijving, "", r.code && /^\d+$/.test(r.code) ? `="${r.code}"` : r.code || "", r.eenheid === "stuks" ? Number(r.aantal) : 0, r.eenheid === "kg" ? Number(r.aantal) : 0, null, "", null, "geen inkoopprijs"]);
+  const tekst = "\ufeff" + rijen.map((r) => r.map((v, i) => i === 4 && /^="\d+"$/.test(v) ? `"${v.replace(/"/g, '""')}"` : cel(v)).join(";")).join("\r\n");
   const l = document.createElement("a");
   l.href = URL.createObjectURL(new Blob([tekst], { type: "text/csv;charset=utf-8" }));
   l.download = vt.telling.naam.replace(/[^\w -]/g, "") + ".csv";
@@ -4262,8 +4427,8 @@ $("tellen").addEventListener("click", async (e) => {
   if (!b) { if (!e.target.closest("a")) vtFocus(); return; }
   const wat = b.dataset.vt;
   if (wat === "toets") vtToets(b.dataset.k);
-  else if (wat === "veld") vtVeldKiezen(b.dataset.veld);
-  else if (wat === "doos") { const k = vt.kaart; k.stuks = String(vtRond((k.auto ? 0 : vtGetal(k.stuks)) + Number(b.dataset.n))).replace(".", ","); k.auto = false; k.veld = "stuks"; k.vers = false; vtKaartBewaren(); vtKaartTekenen(); }
+  else if (wat === "rij") vtRijKiezen(b.dataset.rij);
+  else if (wat === "stap") vtStap(b.dataset.rij, Number(b.dataset.n));
   else if (wat === "opslaan") { if (vtBewaar(true)) vtTekenen(); }
   else if (wat === "weg") { vt.kaart = null; vtKaartBewaren(); vtTekenen(); }
   else if (wat === "zoek") { if (vtBewaar()) { vt.zoek = { tekst: "", code: null }; vtTekenen(); } }
@@ -4273,7 +4438,13 @@ $("tellen").addEventListener("click", async (e) => {
     if (vtBewaar()) { vtKaartOpenen(vt.artikelen.get(b.dataset.id), { code }); $("tellen").scrollIntoView({ block: "start" }); }
   }
   else if (wat === "opschrijven") vtKaartOpenen(null, { code: vt.zoek.code, omschrijving: vt.zoek.tekst.trim() });
-  else if (wat === "nul") { if (vtBewaar()) { vtKaartOpenen(vt.artikelen.get(b.dataset.id)); vt.kaart.stuks = vtInKg(vt.artikelen.get(b.dataset.id)) ? "" : "0"; vt.kaart.los = vt.kaart.stuks ? "" : "0"; vtBewaar(true); vtTekenen(); } }
+  else if (wat === "nul") {
+    if (vtBewaar()) {
+      const f = vt.famVan.get(b.dataset.id);
+      for (const a of vtOpenLeden(f)) vtInWacht({ id: vtId(), telling_id: vt.telling.id, artikel_id: a.id, omschrijving: null, code: null, aantal: 0, eenheid: vtInKg(a) ? "kg" : "stuks", toelichting: null, apparaat: vt.apparaat, geteld_op: new Date().toISOString(), ingetrokken: false });
+      vtTekenen(); vtBijwerken();
+    }
+  }
   else if (wat === "ongedaan") {
     const r = vtAlle().filter((x) => x.apparaat === vt.apparaat && !x.ingetrokken).sort((x, y) => new Date(y.geteld_op) - new Date(x.geteld_op))[0];
     if (r) vtIntrekken(r.id); else melding("Er is nog niets geteld op dit apparaat");
